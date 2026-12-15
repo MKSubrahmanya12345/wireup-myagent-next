@@ -32,6 +32,7 @@ def fresh_bridge_state(monkeypatch):
         agent_box._clients.clear()
         agent_box._recoveries.clear()
         agent_box._state_denied = None
+        agent_box._mcp_verified_at = -1000.0
         agent_box._invalidate_status_cache()
         agent_latency.reset()
         mcp_http.clear_owner_cache()
@@ -911,7 +912,7 @@ def test_direct_mode_free_limit_session_error_also_switches_model(client, wired,
 
 def test_disconnected_wireup_mcp_auto_reconnects_before_prompt(client, wired, monkeypatch):
     monkeypatch.setenv('AGENT_BOX_AUTO_CONNECT_MCP', '1')
-    agent_box._mcp_verified_at = 0.0
+    agent_box._mcp_verified_at = -1000.0  # definitely expired, even when monotonic() is small (CI containers)
     calls = []
 
     def handler(request):
@@ -1070,7 +1071,7 @@ def test_a_turn_that_keeps_failing_the_same_tool_is_aborted_and_reported(client,
 
 def test_mcp_reconnect_accepts_named_server_map(monkeypatch):
     monkeypatch.setenv('AGENT_BOX_AUTO_CONNECT_MCP', '1')
-    agent_box._mcp_verified_at = 0.0
+    agent_box._mcp_verified_at = -1000.0  # definitely expired, even when monotonic() is small (CI containers)
     calls = []
 
     def handler(request):

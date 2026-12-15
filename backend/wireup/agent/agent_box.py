@@ -419,7 +419,7 @@ async def _replace_lost_session(gone_id: str, title: str | None = None, *, fresh
 STATE_DENIED_TTL = 300.0
 _state_denied: tuple[str, float] | None = None  # (token we sent, when it was refused)
 _last_relay_mode: str | None = None
-_mcp_verified_at: float = 0.0
+_mcp_verified_at: float = -1000.0  # never verified; must be safely expired even when monotonic() is small
 
 # The panel re-polls /api/agent/status every 5s while a sleeping box wakes, and
 # one poll makes three sequential cross-service probes. Reusing the answer for
