@@ -91,7 +91,8 @@ jobs:
         run: bash scripts/build-installer-windows.sh
 
       - name: Verify Authenticode signatures
-        if: env.WIREUP_RELEASE_TAG != ''
+        # Runs whenever a certificate is configured (CSC_LINK set by the step above).
+        if: env.WIREUP_RELEASE_TAG != '' && env.CSC_LINK != ''
         shell: pwsh
         run: |
           $destination = Join-Path $env:RUNNER_TEMP 'wireup-signature-check'
