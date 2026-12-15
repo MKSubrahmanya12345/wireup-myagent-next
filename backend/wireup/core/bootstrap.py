@@ -43,7 +43,14 @@ def password_file_path() -> Path:
     parsed = urlsplit(DATABASE_URL)
     # sqlite+aiosqlite:////abs/path.db -> parsed.path '//abs/path.db'
     if parsed.scheme.startswith('sqlite'):
-        database = os.path.normpath(unquote(parsed.path or ''))
+        path = unquote(parsed.path or '')
+        # sqlite+aiosqlite:///C:/dir/app.db (what the Windows installer writes)
+        # parses as '/C:/dir/app.db'. ntpath.normpath would turn that leading
+        # slash into '\C:\dir\app.db', which is not a usable drive path, so
+        # drop it before normalising.
+        if len(path) > 2 and path[0] == '/' and path[1].isalpha() and path[2] == ':':
+            path = path[1:]
+        database = os.path.normpath(path)
         if database.startswith('//'):
             database = '/' + database.lstrip('/')
         if database and database not in (':memory:', '.'):

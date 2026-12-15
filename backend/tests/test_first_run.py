@@ -119,6 +119,49 @@ def test_password_file_sits_next_to_the_database(monkeypatch, tmp_path):
     assert bootstrap.password_file_path() == tmp_path / 'data' / bootstrap.PASSWORD_FILE_NAME
 
 
+def test_password_file_follows_a_windows_drive_letter_database(monkeypatch):
+    """The Windows installer writes sqlite+aiosqlite:///C:/...
+
+    That URL path is '/C:/Users/...', and ntpath.normpath turns the leading
+    slash into '\\C:\\Users\\...', which is not a usable drive path - the login
+    page then pointed at a password file that was never written.
+    """
+    import ntpath
+    import os
+    from types import SimpleNamespace
+
+    class WinPath:
+        def __init__(self, raw):
+            self._raw = raw
+
+        @property
+        def parent(self):
+            return WinPath(ntpath.dirname(self._raw))
+
+        def __truediv__(self, name):
+            return WinPath(ntpath.join(self._raw, name))
+
+        def __str__(self):
+            return self._raw
+
+    monkeypatch.delenv('WIREUP_ADMIN_PASSWORD_FILE', raising=False)
+    monkeypatch.setattr(
+        bootstrap,
+        'DATABASE_URL',
+        'sqlite+aiosqlite:///C:/Users/Ada/AppData/Roaming/WireUp/wireup.db',
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        'os',
+        SimpleNamespace(getenv=os.getenv, path=SimpleNamespace(normpath=ntpath.normpath)),
+    )
+    monkeypatch.setattr(bootstrap, 'Path', WinPath)
+
+    assert str(bootstrap.password_file_path()) == (
+        'C:\\Users\\Ada\\AppData\\Roaming\\WireUp\\' + bootstrap.PASSWORD_FILE_NAME
+    )
+
+
 def test_studio_build_is_served_at_the_origin_root(tmp_path):
     """`/index.html` and client routes return the app, `/api/*` still 404s as JSON."""
     from backend.wireup.core.spa import mount_studio

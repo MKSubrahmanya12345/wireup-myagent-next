@@ -26,6 +26,7 @@ const path = require('path')
 const { createLocalBridges } = require('./local-bridges.cjs')
 
 const HOST = '127.0.0.1'
+const AGENT_PORT = 4097
 // The local agent runs beside the installed app on 127.0.0.1:4097. Keep its
 // sign-in in an in-app window (rather than the system browser) so the HttpOnly
 // cookie lands in the same Electron session the renderer uses for API calls.
@@ -85,7 +86,6 @@ let backendLog = []
 let lastBackendHealth = null
 let agentProcess = null
 let agentExited = false
-const AGENT_PORT = 4097
 
 const BACKEND_START_ATTEMPTS = 90
 const BACKEND_START_DELAY_MS = 1000
