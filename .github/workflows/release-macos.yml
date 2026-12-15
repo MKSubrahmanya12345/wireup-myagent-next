@@ -14,10 +14,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: wireup-desktop-release-${{ inputs.release_tag || github.ref_name }}-macos-${{ matrix.arch }}
-  cancel-in-progress: false
-
 env:
   WIREUP_ARDUINO_VERSION: '1.6.0'
   WIREUP_OPENCODE_VERSION: '2.2.3'
@@ -38,6 +34,9 @@ jobs:
             arch: x64
             publish_update: false
     runs-on: ${{ matrix.runner }}
+    concurrency:
+      group: wireup-desktop-release-${{ inputs.release_tag || github.ref_name }}-macos-${{ matrix.arch }}
+      cancel-in-progress: false
 
     steps:
       - name: Check out
