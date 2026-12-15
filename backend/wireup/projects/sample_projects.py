@@ -427,6 +427,7 @@ def create_router(hwservice=None, examples_path=EXAMPLES_PATH):
         await catalog.validate()
         return {'total': len(catalog.examples), 'examples': [{
             'id': example['id'], 'title': example['title'], 'category': example['category'],
+            'description': example.get('description', ''), 'difficulty': example.get('difficulty'),
             **{key: value for key, value in catalog.capabilities[example['id']].items()
                if key not in ('normalized_template', 'normalization_error')},
             'starter': example['id'] in STARTER_IDS,

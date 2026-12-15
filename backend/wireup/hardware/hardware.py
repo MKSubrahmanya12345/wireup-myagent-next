@@ -2027,7 +2027,17 @@ class HardwareService:
             return await send_serial_input(self, project, args, runtime_token)
         if name == 'run_testbench':
             from backend.wireup.hardware.testbench import run_testbench
-            return await run_testbench(self, project, args, runtime_token)
+            from backend.wireup.hardware.workbench import proof_record
+            result = await run_testbench(self, project, args, runtime_token)
+            try:
+                with self.lock:
+                    stored = self._load(project_id)
+                    bench = stored.setdefault('workbench', {})
+                    bench['proofs'] = (list(bench.get('proofs') or []) + [proof_record(stored, args, result, now())])[-20:]
+                    self._save(stored)
+            except Exception:  # Evidence is best-effort; never fail the test run over it.
+                pass
+            return result
         if name == 'read_project':
             return project
         if name == 'search_components':

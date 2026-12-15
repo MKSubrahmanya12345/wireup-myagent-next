@@ -62,7 +62,7 @@ export function PromptHome() {
 
       <header className="ph-top">
         <Link to="/" className="ph-mark" aria-label="WireUp home"><ChipMark /></Link>
-        <Link to="/projects" className="ph-top-link">PROJECTS ↗</Link>
+        <nav className="ph-top-nav"><Link to="/examples" className="ph-top-link">EXAMPLES ↗</Link><Link to="/projects" className="ph-top-link">PROJECTS ↗</Link></nav>
       </header>
 
       <main className="ph-main">

@@ -870,3 +870,23 @@
 /* Boxy Wireup: square chrome, keep dots/spinners round. */
 .hardware-workspace .hw-agent-dock *:not(i):not(svg):not([class*="dot"]):not([class*="spin"]):not([class*="avatar"]) { border-radius: 0 !important; }
 .hardware-workspace .hw-agent-dock { font-family: 'WireUp Grotesk', 'Space Grotesk', system-ui, sans-serif; }
+
+/* Voice: dictation button + status */
+.hardware-workspace .hw-agent-dock .hw-ad-mic {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ad-muted);
+  display: grid;
+  place-items: center;
+}
+.hardware-workspace .hw-agent-dock .hw-ad-mic:hover { background: var(--ad-raised); color: var(--hw-text); }
+.hardware-workspace .hw-agent-dock .hw-ad-mic[data-active] { color: #fff; background: #e5484d; animation: hw-ad-mic-pulse 1.4s ease-in-out infinite; }
+@keyframes hw-ad-mic-pulse { 50% { box-shadow: 0 0 0 5px rgba(229, 72, 77, 0.22); } }
+.hardware-workspace .hw-agent-dock .hw-ad-listening { color: #e5484d; }
+.hardware-workspace .hw-agent-dock .hw-ad-voice-error { color: light-dark(#9b1c2c, #ffb4bc); }
+@media (prefers-reduced-motion: reduce) { .hardware-workspace .hw-agent-dock .hw-ad-mic[data-active] { animation: none; } }

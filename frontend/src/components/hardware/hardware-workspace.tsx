@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, WheelEvent as ReactWheelEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Bot, Box, Activity, Grid3x3, Hand, Wifi, Copy, RotateCw, Cable, ArrowLeft, Check, ChevronDown, ChevronRight, CircuitBoard, Code2, Cpu, FolderOpen, Globe, LoaderCircle, Maximize, Minus, Moon, Play, Plus, RefreshCw, Save, Search, Sliders, Square, Sun, Terminal, Trash2, Undo2, Waves, Wrench, X, Zap } from 'lucide-react'
+import { BadgeCheck, ClipboardList, Bot, Box, Activity, Grid3x3, Hand, Wifi, Copy, RotateCw, Cable, ArrowLeft, Check, ChevronDown, ChevronRight, CircuitBoard, Code2, Cpu, FolderOpen, Globe, LoaderCircle, Maximize, Minus, Moon, Play, Plus, RefreshCw, Save, Search, Sliders, Square, Sun, Terminal, Trash2, Undo2, Waves, Wrench, X, Zap } from 'lucide-react'
 import { ComponentRegistry } from '../../../../vendor/velxio/frontend/src/services/ComponentRegistry'
 import { artifactIsCurrent, catalogPins, catalogType, hardwareApi, HardwareApiError, isHardwareProject } from '../../lib/hardware'
 import { closeAllBackgroundTerminals, startBackgroundTerminal } from '../../lib/background-terminal'
@@ -27,6 +27,8 @@ import { SensorControlPanel } from './sensor-control-panel'
 import { SerialPlotter } from './serial-plotter'
 import { SimpleTerminal } from './simple-terminal'
 import { AgentDock } from './agent-dock'
+import { ProjectToolsDialog, type ProjectToolsTab } from './project-tools-dialog'
+import { AGENT_SEND_EVENT, type AgentSendDetail } from '../../lib/voice'
 import { formatBoundKeyLabel, getComponentInputDef, hasComponentInputs, normalizeBoundKey } from '../../lib/component-inputs'
 import { computeWorldSize, endpointKey, snapCoordinate, traceHighlightedNet, zoomAroundPoint } from '../../lib/canvas-netlist'
 import { useTypewriter } from '../../lib/use-typewriter'
@@ -205,6 +207,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
   const [sketchOpen, setSketchOpen] = useState(false)
   const [sketchFocused, setSketchFocused] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
+  const [toolsTab, setToolsTab] = useState<ProjectToolsTab | null>(null)
   const [localView, setLocalView] = useState<HardwareWorkspaceView>('circuit')
   const activeView = view ?? localView
   const canvasViewport = useRef<HTMLDivElement>(null)
@@ -245,6 +248,18 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
     setConsoleOpen(true)
     setLayout(previous => previous.dock >= 300 ? previous : { ...previous, dock: clamp(Math.round(window.innerHeight * .45), 300, 480) })
   }, [loading, projectId, initialPrompt])
+  // Workbench actions ("Prove it", "Ask about this step") hand a prompt to the Agent dock.
+  useEffect(() => {
+    const openAgent = (event: Event) => {
+      const detail = (event as CustomEvent<AgentSendDetail>).detail
+      if (!detail || detail.projectId !== projectId) return
+      setDock('agent')
+      setConsoleOpen(true)
+      setLayout(previous => previous.dock >= 300 ? previous : { ...previous, dock: clamp(Math.round(window.innerHeight * .45), 300, 480) })
+    }
+    window.addEventListener(AGENT_SEND_EVENT, openAgent)
+    return () => window.removeEventListener(AGENT_SEND_EVENT, openAgent)
+  }, [projectId])
   useEffect(() => {
     const closeOnUnload = () => closeAllBackgroundTerminals()
     window.addEventListener('beforeunload', closeOnUnload)
@@ -1023,7 +1038,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
       if (!(target instanceof HTMLElement)) return false
       return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable
     }
-    const modalOpen = sketchOpen || scopeOpen || flashOpen || networkOpen || configOpen
+    const modalOpen = sketchOpen || scopeOpen || flashOpen || networkOpen || configOpen || toolsTab !== null
     const onKeyDown = (event: KeyboardEvent) => {
       if (modalOpen || isEditable(event.target)) return
       if (event.code === 'Space' && !canvasLocked && activeView === 'circuit') {
@@ -1132,6 +1147,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
     mutationDisabled,
     networkOpen,
     scopeOpen,
+    toolsTab,
     selected,
     selectedIsBoard,
     selectedPart,
@@ -1298,6 +1314,8 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
           {activeView === 'circuit' && analysisSlot}
           {activeView === 'circuit' && <button className="hw-sketch-button" aria-haspopup="dialog" onClick={() => { setTab('circuit'); setSketchOpen(true) }}><Code2 size={15} /><span>Sketch</span>{dirty && <i className="hw-unsaved" />}</button>}
           {activeView === 'circuit' && <button className="hw-scope-button" aria-haspopup="dialog" onClick={() => { setTab('circuit'); setScopeOpen(true) }}><Waves size={15} /><span>Oscilloscope</span></button>}
+          <button className="hw-tools-button" aria-haspopup="dialog" title="Build guide, parts & cost, Prove it, KiCad export" onClick={() => setToolsTab('guide')}><ClipboardList size={15} /><span>Workbench</span></button>
+          <button className="hw-prove-button" aria-haspopup="dialog" title="Prove this design works with an automated testbench" onClick={() => setToolsTab('proof')}><BadgeCheck size={15} /><span>Prove it</span></button>
           <button aria-label="Save" disabled={!!busy || !!results?.running} onClick={() => void perform('Saving firmware', async () => { await saveFirmwareSource(); setNotice('Firmware saved to the canonical project.') })}><Save size={15} /><span>Save</span>{dirty && <i className="hw-unsaved" />}</button>
           <button aria-label="Undo last change" disabled={mutationDisabled || !project.history.length} onClick={() => void perform('Undoing', async () => { await command('undo', {}, true) })}><Undo2 size={15} /></button>
           <button disabled={!!busy || !!results?.running || project.board === 'unselected' || knownCatalog.find(item => catalogType(item) === project.board)?.compile === false} onClick={() => void perform('Checking firmware settings', requestConfiguredCompile)}><Wrench size={15} /><span>{busy === 'Compiling firmware' ? 'Compiling…' : 'Compile'}</span></button>
@@ -1656,6 +1674,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
       </div>
       {configOpen && <FirmwareConfigDialog projectId={project.id} fields={configFields} onClose={() => setConfigOpen(false)} onSubmit={submitConfiguredCompile} />}
       {networkOpen && <EspNetworkDialog projectId={project.id} board={project.board} running={!!results?.running} onClose={() => setNetworkOpen(false)}/>}
+      {toolsTab && <ProjectToolsDialog projectId={project.id} projectName={project.name} revision={project.revision} initialTab={toolsTab} onClose={() => setToolsTab(null)} />}
       {flashOpen && <BoardFlashDialog project={project} dirty={dirty} running={!!results?.running} onClose={() => setFlashOpen(false)}/>}
       <footer className="hw-statusbar"><span className={connection === 'Connected' || remoteSimulation ? 'hw-connected' : ''}><i />Runtime: {remoteSimulation ? 'Remote QEMU' : connection}</span>{!remoteSimulation && connection !== 'Connected' && <button onClick={reconnectRuntime} disabled={!!busy}>Reconnect</button>}{dirty && <span>Unsaved changes</span>}<button className="hw-connect-board" disabled={!!busy || project.board === 'unselected' || project.board.startsWith('raspberry-pi-') || project.board === 'pi-pico' || project.board === 'pi-pico-w'} onClick={() => setFlashOpen(true)}><Cable size={13}/>Connect board &amp; flash</button></footer>
     </>}

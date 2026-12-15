@@ -5,6 +5,7 @@ import { HardwareWorkspace } from '@/components/hardware/hardware-workspace'
 import { LoginPage } from '@/components/login-page'
 import { PromptHome } from '@/components/prompt-home'
 import { ProjectsPage } from '@/components/projects-page'
+import { ExamplesPage } from '@/components/examples-page'
 import { UpdateButton } from '@/components/update-button'
 import { ProjectFileContent, ProjectFileList, ProjectFilesProvider, useProjectFiles } from '@/components/project-file-viewer'
 import { agentUrl, apiUrl, isAgentAuthRequired, isLoginRequired } from '@/lib/api-base'
@@ -110,6 +111,7 @@ export default function App() {
           <Route path="/" element={<PromptHome />} />
           <Route path="/prompt" element={<PromptHome />} />
           <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/examples" element={<ExamplesPage />} />
           <Route path="/project/:projectId" element={<ProjectWorkspaceRoute />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

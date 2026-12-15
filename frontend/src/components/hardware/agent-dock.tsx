@@ -3,12 +3,13 @@ import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from '
 import {
   Activity, ArrowDown, ArrowUp, Bot, Cable, Check, ChevronRight, CircleCheck, CircleSlash, CircleX,
   CircuitBoard, ClipboardList, CodeXml, Copy, Cpu, FileText, Globe, Hammer, Lightbulb, ListTodo,
-  LoaderCircle, MessageCircleQuestion, Package, Play, RotateCw, Search, Sparkles, Square, SquarePen,
+  LoaderCircle, MessageCircleQuestion, Mic, MicOff, Volume2, VolumeX, Package, Play, RotateCw, Search, Sparkles, Square, SquarePen,
   Terminal, TriangleAlert, Wrench, X, Zap,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { AGENT_BASE_URL } from '@/lib/api-base'
 import { Markdown } from './agent-markdown'
+import { AGENT_SEND_EVENT, dictationSupported, speak, speechSupported, startDictation, stopSpeaking, type AgentSendDetail } from '@/lib/voice'
 import './agent-dock.css'
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
@@ -501,6 +502,17 @@ function QuestionCard({ pending, onAnswer, onSkip }: { pending: PendingQuestion;
 /* ── Main component ────────────────────────────────────────────────────── */
 
 /** Chat panel for the local LangGraph agent, bound to the current project. */
+function SpeakButton({ text }: { text: string }) {
+  const [speaking, setSpeaking] = useState(false)
+  if (!speechSupported()) return null
+  return (
+    <button type="button" className="hw-ad-icon-btn" aria-label={speaking ? 'Stop reading' : 'Read reply aloud'} title={speaking ? 'Stop reading' : 'Read aloud'}
+      onClick={() => { if (speaking) { stopSpeaking(); setSpeaking(false) } else { setSpeaking(true); speak(text, () => setSpeaking(false)) } }}>
+      {speaking ? <VolumeX size={12} /> : <Volume2 size={12} />}
+    </button>
+  )
+}
+
 export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) {
   const projectKey = projectId ?? 'global'
   const [conversationState, setConversationState] = useState(() => ({ key: projectKey, ...loadConversation(projectKey) }))
@@ -537,6 +549,12 @@ export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) 
   const turnTokens = useRef(0)
   const lastPrompt = useRef('')
   const initialPromptSent = useRef('')
+  const [listening, setListening] = useState(false)
+  const [voiceError, setVoiceError] = useState('')
+  const stopDictation = useRef<(() => void) | null>(null)
+  const dictationBase = useRef('')
+  const sendRef = useRef<(text?: string) => Promise<void>>(async () => {})
+  const busyRef = useRef(false)
 
   /* Session switch (project change or "new chat") → swap transcripts during
      render so the old transcript is never persisted under the new session. */
@@ -870,6 +888,31 @@ export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) 
     }
   }
 
+  useEffect(() => { sendRef.current = send; busyRef.current = busy })
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const detail = (event as CustomEvent<AgentSendDetail>).detail
+      if (!detail || (detail.projectId ?? 'global') !== projectKey) return
+      if (busyRef.current) { setInput(detail.text); return }
+      void sendRef.current(detail.text)
+    }
+    window.addEventListener(AGENT_SEND_EVENT, onAsk)
+    return () => window.removeEventListener(AGENT_SEND_EVENT, onAsk)
+  }, [projectKey])
+  useEffect(() => () => { stopDictation.current?.(); stopSpeaking() }, [])
+
+  function toggleDictation() {
+    setVoiceError('')
+    if (listening) { stopDictation.current?.(); return }
+    dictationBase.current = input.trim() ? `${input.trim()} ` : ''
+    setListening(true)
+    stopDictation.current = startDictation(
+      text => setInput(dictationBase.current + text),
+      () => { setListening(false); stopDictation.current = null; inputRef.current?.focus() },
+      message => setVoiceError(message),
+    )
+  }
+
   useEffect(() => {
     const prompt = initialPrompt?.trim()
     if (!active || !prompt || busy || !projectId) return
@@ -941,6 +984,7 @@ export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) 
           {!live && (
             <div className="hw-ad-agent-actions">
               <CopyButton text={item.text} label="Copy reply" />
+              <SpeakButton text={item.text} />
             </div>
           )}
         </div>
@@ -1120,6 +1164,11 @@ export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) 
             placeholder={busy ? 'The agent is working… Esc to stop' : conversation.mode === 'plan' ? 'Ask for a plan…' : 'Ask the agent to build, wire, code or debug…'}
             aria-label="Agent message"
           />
+          {dictationSupported() && !busy && (
+            <button type="button" className="hw-ad-mic" data-active={listening || undefined} onClick={toggleDictation} aria-label={listening ? 'Stop dictation' : 'Dictate a message'} title={listening ? 'Stop dictation' : 'Dictate (voice input)'}>
+              {listening ? <MicOff size={13} /> : <Mic size={13} />}
+            </button>
+          )}
           {busy ? (
             <button type="button" className="hw-ad-send" data-stop onClick={stop} aria-label="Stop agent" title="Stop (Esc)">
               <Square size={11} fill="currentColor" />
@@ -1131,6 +1180,7 @@ export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) 
           )}
         </div>
         <div className="hw-ad-hint">
+          {voiceError ? <span role="status" className="hw-ad-voice-error">{voiceError}</span> : listening ? <span role="status" className="hw-ad-listening">Listening… click the mic to stop</span> : null}
           <span><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line{busy ? <> · <kbd>Esc</kbd> stop</> : null}</span>
           <span>{health.tools ? `${health.tools} tools` : 'WireUp tools'} · {conversation.mode === 'plan' ? 'read-only' : 'can edit project'}</span>
         </div>

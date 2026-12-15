@@ -146,3 +146,4 @@
 @media (prefers-reduced-motion: reduce) {
   .ph *, .ph *::before, .ph *::after { animation: none !important; transition: none !important; }
 }
+.ph-top-nav { display: flex; gap: 22px; align-items: center; }

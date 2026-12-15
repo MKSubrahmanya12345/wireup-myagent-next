@@ -207,6 +207,21 @@ export type BomReport = {
   markdown: string
 }
 
+export type PricedBomItem = { part: string; type: string; value: string; quantity: number; designators: string[]; unit_usd: number; line_usd: number; price_known: boolean; suppliers: { name: string; url: string }[] }
+export type PricedBom = { name: string; total_parts: number; total_usd: number; currency: string; estimate_note: string; items: PricedBomItem[]; csv: string; markdown: string; verdict: string }
+export type BuildStep = { id: string; title: string; detail: string; done: boolean; warn?: boolean }
+export type BuildGuide = { board: string; total: number; completed: number; phases: { id: string; title: string; steps: BuildStep[] }[] }
+export type ProofAssertion = { ok?: boolean; type?: string; target?: string; pin?: string; expected?: unknown; measured?: unknown; message?: string; [key: string]: unknown }
+export type ProofStep = { name?: string; ok: boolean; assertions?: ProofAssertion[]; serial_delta?: string; [key: string]: unknown }
+export type ProofRecord = { verified: boolean; steps_passed: number; steps_total: number; steps: ProofStep[]; electrical_sanity?: { errors: number; warnings: number; findings?: { code?: string; title?: string; severity?: string }[] } | null; scope?: string; remediation?: string; firmware_revision?: number; ran_at: string }
+export type ProofStatus = { latest: ProofRecord | null; stale: boolean; history: Pick<ProofRecord, 'verified' | 'steps_passed' | 'steps_total' | 'ran_at' | 'firmware_revision'>[] }
+export type SampleSummary = { id: string; title: string; category?: string; description?: string; difficulty?: string; board?: string | null; boards?: string[]; starter?: boolean; thumbnail?: string | null; simulation_ready?: boolean; simulation_scope?: string }
+
+/** Absolute URL for a hardware download (CSV, KiCad netlist). */
+export function hardwareDownloadUrl(path: string): string {
+  return apiUrl(`/api/hardware${path}`)
+}
+
 export const hardwareApi = {
   listProjects: (options: HardwareRequestOptions = {}) => request<{ projects: HardwareProjectSummary[] }>('/projects', { signal: options.signal }),
   createProject: (name: string, options: HardwareRequestOptions = {}) => request<HardwareProject>('/projects', {
@@ -216,6 +231,14 @@ export const hardwareApi = {
   getProject: (id: string, options: HardwareRequestOptions = {}) => request<HardwareProject>(`/projects/${encodeURIComponent(id)}`, { signal: options.signal }, 15_000, 'Project read'),
   preflight: (id: string, options: HardwareRequestOptions = {}) => request<PreflightReport>(`/projects/${encodeURIComponent(id)}/preflight`, { signal: options.signal }, 15_000, 'Pre-flight DRC'),
   bom: (id: string, options: HardwareRequestOptions = {}) => request<BomReport>(`/projects/${encodeURIComponent(id)}/bom`, { signal: options.signal }, 15_000, 'BOM export'),
+  pricedBom: (id: string, options: HardwareRequestOptions = {}) => request<PricedBom>(`/projects/${encodeURIComponent(id)}/bom/priced`, { signal: options.signal }, 15_000, 'Parts & cost'),
+  buildGuide: (id: string, options: HardwareRequestOptions = {}) => request<BuildGuide>(`/projects/${encodeURIComponent(id)}/build-guide`, { signal: options.signal }, 15_000, 'Build guide'),
+  setBuildStep: (id: string, step: string, done: boolean) => request<BuildGuide>(`/projects/${encodeURIComponent(id)}/build-guide/steps/${encodeURIComponent(step)}`, { method: 'PUT', body: JSON.stringify({ done }) }, 15_000, 'Build guide'),
+  proof: (id: string, options: HardwareRequestOptions = {}) => request<ProofStatus>(`/projects/${encodeURIComponent(id)}/proof`, { signal: options.signal }, 15_000, 'Test report'),
+  renameProject: (id: string, name: string) => request<HardwareProject>(`/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }, 15_000, 'Rename'),
+  duplicateProject: (id: string) => request<HardwareProject>(`/projects/${encodeURIComponent(id)}/duplicate`, { method: 'POST', body: '{}' }, 30_000, 'Duplicate'),
+  listSamples: (options: HardwareRequestOptions = {}) => request<{ total: number; examples: SampleSummary[] }>('/samples/all', { signal: options.signal }, 20_000, 'Examples'),
+  openSample: (id: string) => request<HardwareProject & { setup_guidance?: string }>(`/samples/${encodeURIComponent(id)}/open`, { method: 'POST', body: '{}' }, 30_000, 'Open example'),
   catalog: (query = '', limit = 200, options: HardwareRequestOptions = {}) => request<{ components: CatalogComponent[]; boards: CatalogComponent[] }>(
     `/catalog?q=${encodeURIComponent(query)}&limit=${limit}`, { signal: options.signal },
   ),
