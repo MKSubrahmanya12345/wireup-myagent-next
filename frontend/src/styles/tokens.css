@@ -1,0 +1,95 @@
+/*
+  WireUp design tokens: the only place colours, type, radii, shadows and
+  motion are defined. Rules: .claude/skills/wireup-ui/SKILL.md.
+
+  Appearance follows <html data-theme="light|dark"> through `color-scheme`;
+  every colour is a light-dark() pair so text and surfaces always flip together.
+*/
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+:root {
+  color-scheme: dark;
+
+  /* Type */
+  --font-ui: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Surfaces: luminance steps, not shadows */
+  --bg: light-dark(#f7f7f5, #0c0d0e);
+  --surface: light-dark(#ffffff, #131416);
+  --raised: light-dark(#f2f2ef, #1a1b1e);
+  --hover: light-dark(#ececea, #212226);
+  --press: light-dark(#e4e4e1, #292a2e);
+  --line: light-dark(#e6e6e2, #232428);
+  --line-strong: light-dark(#d4d4cf, #33343a);
+
+  /* Text */
+  --text: light-dark(#16171a, #ededee);
+  --text-2: light-dark(#5d5f66, #a0a1a8);
+  --text-3: light-dark(#8b8d94, #6e7078);
+
+  /* One accent: WireUp green, deep enough for white text */
+  --accent: light-dark(#0b8a5a, #34c88a);
+  --accent-fill: #0e9461;
+  --accent-fill-hover: #0c8456;
+  --accent-fill-press: #0a754c;
+  --accent-soft: light-dark(rgba(14, 148, 97, 0.12), rgba(52, 200, 138, 0.16));
+  --accent-line: light-dark(rgba(14, 148, 97, 0.35), rgba(52, 200, 138, 0.4));
+  --on-accent: #ffffff;
+
+  /* State only */
+  --ok: light-dark(#0b8a5a, #34c88a);
+  --warn: light-dark(#a86200, #f0a33a);
+  --bad: light-dark(#c8322b, #ff6b62);
+  --warn-soft: light-dark(rgba(240, 163, 58, 0.14), rgba(240, 163, 58, 0.14));
+  --bad-soft: light-dark(rgba(200, 50, 43, 0.1), rgba(255, 107, 98, 0.12));
+
+  /* Shape */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+
+  /* Depth: only for floating things */
+  --shadow-1: 0 1px 2px light-dark(rgba(16, 17, 20, 0.06), rgba(0, 0, 0, 0.4));
+  --shadow-2: 0 1px 2px light-dark(rgba(16, 17, 20, 0.05), rgba(0, 0, 0, 0.35)), 0 4px 14px light-dark(rgba(16, 17, 20, 0.06), rgba(0, 0, 0, 0.35));
+  --shadow-3: 0 1px 2px light-dark(rgba(16, 17, 20, 0.05), rgba(0, 0, 0, 0.4)), 0 18px 48px light-dark(rgba(16, 17, 20, 0.12), rgba(0, 0, 0, 0.55));
+  --ring: 0 0 0 3px var(--accent-soft);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: linear(0, 0.029 1.6%, 0.123 3.5%, 0.651 10.6%, 0.862 14.1%, 1.002 17.7%, 1.046 20.2%, 1.063 22.8%, 1.056 25.7%, 1.017 33.3%, 1.002 38.2%, 0.997 44.4%, 1);
+  --d-press: 100ms;
+  --d-hover: 140ms;
+  --d-pop: 160ms;
+  --d-slide: 220ms;
+  --d-enter: 280ms;
+}
+:root[data-theme='light'] { color-scheme: light; }
+
+/* ── Shared motion primitives ──────────────────────────────────────────── */
+@keyframes wu-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes wu-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes wu-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes wu-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+.wu-enter { animation: wu-enter var(--d-enter) var(--ease-out) both; }
+/* Stagger: set --i on each child (0..7). */
+.wu-stagger > * { animation: wu-enter var(--d-enter) var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 8) * 30ms); }
+
+@media (prefers-reduced-motion: reduce) {
+  .wu-enter, .wu-stagger > * { animation: wu-fade 120ms linear both; animation-delay: 0ms; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+/* Sliding tab indicator (components/ui/tab-indicator.tsx) */
+.wu-tab-indicator {
+  position: absolute; z-index: 0; top: 0; left: 0; pointer-events: none;
+  border-radius: 6px; background: var(--surface); box-shadow: var(--shadow-1), 0 0 0 1px var(--line);
+}
+:root:not([data-theme='light']) .wu-tab-indicator { background: var(--hover); }
+.wu-tab-indicator.is-ready { transition: transform var(--d-slide) var(--ease-spring), width var(--d-slide) var(--ease-spring), opacity var(--d-hover) var(--ease-out); }
+:has(> .wu-tab-indicator) { position: relative; isolation: isolate; }
+:has(> .wu-tab-indicator) > :not(.wu-tab-indicator) { position: relative; z-index: 1; }

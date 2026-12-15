@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Cpu, LoaderCircle, Search } from 'lucide-react'
 import { hardwareApi, type SampleSummary } from '@/lib/hardware'
 import { apiUrl } from '@/lib/api-base'
-import { ChipMark } from './projects-page'
-import './prompt-home.css'
-import './projects-page.css'
+import { AppShell } from './app-shell'
 
 const PAGE = 48
 
@@ -58,56 +56,57 @@ export function ExamplesPage() {
   }
 
   return (
-    <div className="ph pp">
-      <div className="ph-grid" aria-hidden />
-      <header className="ph-top">
-        <Link to="/" className="ph-mark" aria-label="WireUp home"><ChipMark /></Link>
-        <nav className="ph-top-nav"><Link to="/projects" className="ph-top-link">PROJECTS ↗</Link><Link to="/" className="ph-top-link">NEW PROJECT ↗</Link></nav>
-      </header>
-
-      <main className="pp-main">
-        <section className="pp-head">
-          <p className="pp-kicker">START FROM A WORKING CIRCUIT</p>
-          <h1>EXAMPLES<span className="ph-dot" aria-hidden /></h1>
-          <p className="pp-sub">{loaded ? `${examples.length} circuits with firmware.` : 'Loading the gallery…'} Open one to get your own copy, then ask the agent to change it.</p>
-        </section>
-
-        <div className="pp-toolbar">
-          <label className="pp-search"><Search size={14} aria-hidden /><input type="search" placeholder="Search: servo, OLED, ESP32, traffic light…" value={query} onChange={event => setQuery(event.target.value)} aria-label="Search examples" /></label>
-          <button type="button" className="ex-chip" aria-pressed={readyOnly} onClick={() => setReadyOnly(value => !value)}>SIMULATION-READY</button>
-          <span className="pp-count">{visible.length} shown</span>
+    <AppShell wide>
+      <div className="ap-page-head wu-enter">
+        <div>
+          <h1>Examples</h1>
+          <p>{loaded ? `${examples.length} working circuits with firmware. Opening one gives you your own copy.` : 'Loading the gallery…'}</p>
         </div>
-        {categories.length > 1 && <div className="ex-filters" role="group" aria-label="Category">
-          <button type="button" className="ex-chip" aria-pressed={category === 'all'} onClick={() => setCategory('all')}>ALL<small>{examples.length}</small></button>
-          {categories.map(([name, count]) => <button type="button" key={name} className="ex-chip" aria-pressed={category === name} onClick={() => setCategory(name)}>{name.toUpperCase()}<small>{count}</small></button>)}
-        </div>}
+      </div>
 
-        {error && <p role="alert" className="pp-error">{error}</p>}
-        {!loaded && !error && <p className="pp-empty"><LoaderCircle size={14} className="hw-spin" /> Loading examples…</p>}
+      <div className="ap-toolbar wu-enter">
+        <label className="ap-search"><Search size={15} aria-hidden />
+          <input type="search" placeholder="Search: servo, OLED, ESP32, traffic light" value={query} onChange={event => setQuery(event.target.value)} aria-label="Search examples" />
+        </label>
+        <button type="button" className="ap-chip" aria-pressed={readyOnly} onClick={() => setReadyOnly(value => !value)}>Simulation-ready</button>
+      </div>
 
-        <div className="pp-grid">
-          {visible.slice(0, limit).map(example => (
-            <button key={example.id} type="button" className="pp-box ex-card" disabled={opening !== null} onClick={() => void open(example)} aria-label={`Open example ${example.title}`}>
-              <span className="pp-corner pp-corner-tl" aria-hidden />
-              <span className="pp-corner pp-corner-br" aria-hidden />
-              <div className="ex-thumb">{example.thumbnail ? <img src={apiUrl(example.thumbnail)} alt="" loading="lazy" /> : <Cpu size={34} />}</div>
-              <div className="ex-body">
-                <span className="pp-box-label">{opening === example.id ? 'OPENING…' : (example.category || 'example').toUpperCase()}</span>
-                <h2>{example.title}</h2>
-                {example.description && <p>{example.description}</p>}
-                <div className="ex-meta">
-                  {example.starter && <span>Starter</span>}
-                  {example.simulation_ready && <span className="ex-ready">Sim-ready</span>}
-                  {example.difficulty && <span>{example.difficulty}</span>}
-                  {(example.boards ?? []).slice(0, 2).map(board => <span key={board}>{board}</span>)}
-                </div>
-              </div>
+      {categories.length > 1 && (
+        <div className="ap-filters wu-enter" role="group" aria-label="Category">
+          <button type="button" className="ap-chip" aria-pressed={category === 'all'} onClick={() => setCategory('all')}>All <span className="ap-mono">{examples.length}</span></button>
+          {categories.map(([name, count]) => (
+            <button type="button" key={name} className="ap-chip" aria-pressed={category === name} onClick={() => setCategory(name)}>
+              {name.charAt(0).toUpperCase() + name.slice(1)} <span className="ap-mono">{count}</span>
             </button>
           ))}
         </div>
-        {visible.length > limit && <button type="button" className="ex-more" onClick={() => setLimit(value => value + PAGE)}>SHOW MORE ({visible.length - limit} left)</button>}
-        {loaded && !visible.length && <p className="pp-empty">No example matches. Try another word, or describe it on the home page and the agent will build it.</p>}
-      </main>
-    </div>
+      )}
+
+      {error && <p role="alert" className="ap-error">{error}</p>}
+      {!loaded && !error && <div className="ap-grid">{Array.from({ length: 6 }, (_, i) => <div key={i} className="ap-skeleton is-tall" />)}</div>}
+
+      <div className="ap-grid wu-stagger" key={`${category}|${readyOnly}`}>
+        {visible.slice(0, limit).map((example, index) => (
+          <button key={example.id} type="button" className="ap-example" disabled={opening !== null} data-opening={opening === example.id || undefined}
+            onClick={() => void open(example)} aria-label={`Open example ${example.title}`} style={{ '--i': index } as CSSProperties}>
+            <div className="ap-example-thumb">{example.thumbnail ? <img src={apiUrl(example.thumbnail)} alt="" loading="lazy" /> : <Cpu size={28} strokeWidth={1.5} />}</div>
+            <div className="ap-example-body">
+              <h2>{example.title}</h2>
+              {example.description && <p>{example.description}</p>}
+              <div className="ap-tags">
+                {opening === example.id ? <span><LoaderCircle size={12} className="ap-spin" /> Opening…</span> : <>
+                  {example.simulation_ready && <span className="is-ok">Sim-ready</span>}
+                  {example.starter && <span>Starter</span>}
+                  {example.difficulty && <span>{example.difficulty}</span>}
+                  {(example.boards ?? []).slice(0, 2).map(board => <span key={board} className="ap-mono">{board}</span>)}
+                </>}
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+      {visible.length > limit && <button type="button" className="ap-btn ap-more" onClick={() => setLimit(value => value + PAGE)}>Show {Math.min(PAGE, visible.length - limit)} more</button>}
+      {loaded && !visible.length && <p className="ap-empty">No example matches. Try another word, or describe it on the home page and the agent will build it.</p>}
+    </AppShell>
   )
 }

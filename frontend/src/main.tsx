@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import './styles/tokens.css'
 import App from './App.tsx'
 import { AppErrorBoundary } from './components/ui/app-error-boundary'
 import { applyTheme, readTheme } from './lib/theme'

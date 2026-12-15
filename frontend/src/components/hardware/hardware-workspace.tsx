@@ -26,6 +26,7 @@ import { FirmwareConfigDialog } from '../ui/firmware-config-dialog'
 import { SensorControlPanel } from './sensor-control-panel'
 import { SerialPlotter } from './serial-plotter'
 import { PhysicsView } from './physics-view'
+import { TabIndicator } from '../ui/tab-indicator'
 import { SimpleTerminal } from './simple-terminal'
 import { AgentDock } from './agent-dock'
 import { ProjectToolsDialog, type ProjectToolsTab } from './project-tools-dialog'
@@ -117,7 +118,7 @@ function remoteRuntimeResults(value: unknown, board: string): RuntimeResults {
 
 const categoryNames: Record<string, string> = {
   boards: 'Microcontrollers', sensors: 'Sensors', displays: 'Displays', input: 'Inputs', output: 'Outputs',
-  passive: 'Passives', analog: 'Analog', motors: 'Motors', communication: 'Communication', logic: 'Logic', other: 'Other components',
+  passive: 'Passives', analog: 'Analog', motors: 'Motors', communication: 'Communication', logic: 'Logic', other: 'Other components', sensor: 'Sensors', electromech: 'Electromechanical', power: 'Power', actuators: 'Actuators', mechanical: 'Mechanical',
 }
 const categoryOrder = ['boards', 'input', 'output', 'sensors', 'displays', 'passive', 'analog', 'motors', 'communication', 'logic', 'other']
 
@@ -1244,7 +1245,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
       {project && <><ChevronRight size={14} className="hw-muted" /><span className="hw-project-title">{project.name}</span><span className="hw-chip">{project.board === 'unselected' ? 'No board' : project.board}</span></>}
       <span className="hw-header-spacer" />
       {softwareToggleVisible && onSurfaceChange && (
-        <div className="hw-surface-toggle" role="tablist" aria-label="Workspace mode">
+        <div className="hw-surface-toggle" role="tablist" aria-label="Workspace mode"><TabIndicator />
           <button
             type="button"
             role="tab"
@@ -1290,7 +1291,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
           <div className="hw-left-top">
           <div className="hw-panel-heading"><Cpu size={15} /> Components <span>{project.components.length}</span><button type="button" aria-label="Close catalog and files" title="Close catalog and files" onClick={() => setLayout(previous => ({ ...previous, sidebarOpen: false }))}><X size={12} /></button></div>
           <label className="hw-search"><Search size={14} /><input aria-label="Search components" placeholder="Search catalog…" value={query} onChange={event => setQuery(event.target.value)} /></label>
-          <div className="hw-catalog">{categories.map(category => <details className="hw-category" key={category} open><summary>{categoryNames[category] ?? category}<span>{visibleCatalog.filter(item => (item.category ?? 'other') === category).length}</span><ChevronDown size={12} /></summary><div className="hw-category-grid">{visibleCatalog.filter(item => (item.category ?? 'other') === category).map(item => <button key={catalogType(item)} className="hw-catalog-card" aria-label={`Add ${item.name} ${item.category ?? 'component'}`} title={item.description ?? item.name} disabled={mutationDisabled || (item.category === 'boards' && item.supported_board === false) || catalogType(item) === project.board} onClick={() => void perform('Adding component', async () => { const count = projectRef.current?.components.length ?? 0; await command('add_component', { type: catalogType(item), x: 380 + count % 3 * 110, y: 100 + Math.floor(count / 3) * 110 }, true) })}><CatalogThumbnail type={catalogType(item)} name={item.name} thumbnail={item.thumbnail} /><strong>{item.name}</strong><Plus className="hw-card-add" size={12} /></button>)}</div></details>)}{!visibleCatalog.length && <p className="hw-catalog-empty">No components match this search.</p>}</div>
+          <div className="hw-catalog">{categories.map(category => <details className="hw-category" key={category} open><summary>{categoryNames[category] ?? category.charAt(0).toUpperCase() + category.slice(1)}<span>{visibleCatalog.filter(item => (item.category ?? 'other') === category).length}</span><ChevronDown size={12} /></summary><div className="hw-category-grid">{visibleCatalog.filter(item => (item.category ?? 'other') === category).map(item => <button key={catalogType(item)} className="hw-catalog-card" aria-label={`Add ${item.name} ${item.category ?? 'component'}`} title={item.description ?? item.name} disabled={mutationDisabled || (item.category === 'boards' && item.supported_board === false) || catalogType(item) === project.board} onClick={() => void perform('Adding component', async () => { const count = projectRef.current?.components.length ?? 0; await command('add_component', { type: catalogType(item), x: 380 + count % 3 * 110, y: 100 + Math.floor(count / 3) * 110 }, true) })}><CatalogThumbnail type={catalogType(item)} name={item.name} thumbnail={item.thumbnail} /><strong>{item.name}</strong><Plus className="hw-card-add" size={12} /></button>)}</div></details>)}{!visibleCatalog.length && <p className="hw-catalog-empty">No components match this search.</p>}</div>
           <div className="hw-panel-heading">In this circuit</div>
           <div className="hw-component-list">{project.components.map(part => <button key={part.id} className={selected === part.id ? 'active' : ''} onClick={() => setSelected(part.id)}><Cpu size={14} /><span>{part.id}<small>{part.type}</small></span></button>)}</div>
           {!simMode && selectedPart && <section className="hw-inspector"><div className="hw-panel-heading">Properties <button aria-label={`Remove ${selectedPart.id}`} disabled={mutationDisabled || selectedPart.id === 'board'} onClick={() => void perform('Removing component', async () => { await command('remove_component', { id: selectedPart.id }, true); setSelected('') })}><Trash2 size={13} /></button></div>
@@ -1311,7 +1312,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
         {softwareToggleVisible && renderSoftwareSurface?.({ project, runtime, results, visible: activeSurface === 'software' })}
         <section className="hw-center hw-hw-center" hidden={activeSurface === 'software'}>
       <nav className="hw-toolbar" aria-label="Hardware actions">
-        <div className="hw-view-tabs" role="tablist" aria-label="Design view"><button role="tab" aria-selected={activeView === 'circuit'} onClick={() => changeView('circuit')}><CircuitBoard size={15} /> Circuit</button><button role="tab" aria-selected={activeView === 'schematic'} onClick={() => changeView('schematic')}><Zap size={15} /> Schematic</button><button role="tab" aria-selected={activeView === 'bench3d'} onClick={() => changeView('bench3d')}><Box size={15} /> 3D Bench</button></div>        <div className="hw-actions">
+        <div className="hw-view-tabs" role="tablist" aria-label="Design view"><TabIndicator /><button role="tab" aria-selected={activeView === 'circuit'} onClick={() => changeView('circuit')}><CircuitBoard size={15} /> Circuit</button><button role="tab" aria-selected={activeView === 'schematic'} onClick={() => changeView('schematic')}><Zap size={15} /> Schematic</button><button role="tab" aria-selected={activeView === 'bench3d'} onClick={() => changeView('bench3d')}><Box size={15} /> 3D Bench</button></div>        <div className="hw-actions">
           {activeView === 'circuit' && analysisSlot}
           {activeView === 'circuit' && <button className="hw-sketch-button" aria-haspopup="dialog" onClick={() => { setTab('circuit'); setSketchOpen(true) }}><Code2 size={15} /><span>Sketch</span>{dirty && <i className="hw-unsaved" />}</button>}
           {activeView === 'circuit' && <button className="hw-scope-button" aria-haspopup="dialog" onClick={() => { setTab('circuit'); setScopeOpen(true) }}><Waves size={15} /><span>Oscilloscope</span></button>}

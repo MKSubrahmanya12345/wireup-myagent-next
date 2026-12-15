@@ -59,7 +59,7 @@ export class WorldRenderer {
     this.controls.dampingFactor = 0.12
     this.controls.screenSpacePanning = true
 
-    this.scene.background = new THREE.Color(isDark() ? 0x141516 : 0xeef0f3)
+    this.scene.background = new THREE.Color(isDark() ? 0x0f1011 : 0xf3f3f1)
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.1))
     const sun = new THREE.DirectionalLight(0xffffff, 1.6)
     sun.position.set(1.5, -1.2, 3)
@@ -100,11 +100,11 @@ export class WorldRenderer {
         const w = size[0] > 0 ? size[0] * 2 : 20, h = size[1] > 0 ? size[1] * 2 : 20
         const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: checker(rgba, w), roughness: 0.95, metalness: 0 }))
         floor.receiveShadow = true
-        const grid = new THREE.GridHelper(Math.min(w, h), Math.round(Math.min(w, h) / 0.05), isDark() ? 0x3a3c40 : 0xc4c8ce, isDark() ? 0x26282b : 0xdde0e4)
+        const grid = new THREE.GridHelper(Math.min(w, h), Math.round(Math.min(w, h) / 0.05), isDark() ? 0x2c2d31 : 0xd3d5d6, isDark() ? 0x1d1e21 : 0xe3e4e5)
         grid.rotation.x = Math.PI / 2
         grid.position.z = 0.0005
         ;(grid.material as THREE.Material).transparent = true
-        ;(grid.material as THREE.Material).opacity = 0.6
+        ;(grid.material as THREE.Material).opacity = 0.55
         const group3 = new THREE.Group()
         group3.add(floor, grid)
         object = group3
@@ -144,10 +144,10 @@ export class WorldRenderer {
     }
 
     // COM markers for each body that can move, plus a floor projection (support check).
-    const comMaterial = new THREE.MeshBasicMaterial({ color: 0xffcc00, depthTest: false })
+    const comMaterial = new THREE.MeshBasicMaterial({ color: 0xf2c94c, depthTest: false })
     for (let b = 1; b < model.nbody; b++) {
       if (model.body_mass[b] <= 0) continue
-      const radius = Math.max(0.004, Math.cbrt(model.body_mass[b]) * 0.012)
+      const radius = Math.max(0.003, Math.cbrt(model.body_mass[b]) * 0.0075)
       const sphere = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), comMaterial)
       sphere.renderOrder = 10
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineDashedMaterial({ color: 0xffcc00, dashSize: 0.01, gapSize: 0.006, transparent: true, opacity: 0.7 }))
@@ -377,8 +377,8 @@ function checker(rgba: number[], size: number) {
   const ctx = canvas.getContext('2d')!
   const dark = isDark()
   const base = rgba[0] === 0.5 && rgba[1] === 0.5 && rgba[2] === 0.5
-  const a = base ? (dark ? '#1d1f22' : '#e4e7eb') : `rgb(${rgba[0] * 255},${rgba[1] * 255},${rgba[2] * 255})`
-  const b = base ? (dark ? '#232629' : '#d9dde2') : `rgb(${rgba[0] * 200},${rgba[1] * 200},${rgba[2] * 200})`
+  const a = base ? (dark ? '#161719' : '#ebecea') : `rgb(${rgba[0] * 255},${rgba[1] * 255},${rgba[2] * 255})`
+  const b = base ? (dark ? '#191a1c' : '#e5e6e4') : `rgb(${rgba[0] * 238},${rgba[1] * 238},${rgba[2] * 238})`
   ctx.fillStyle = a; ctx.fillRect(0, 0, 64, 64)
   ctx.fillStyle = b; ctx.fillRect(0, 0, 32, 32); ctx.fillRect(32, 32, 32, 32)
   const texture = new THREE.CanvasTexture(canvas)
@@ -386,7 +386,7 @@ function checker(rgba: number[], size: number) {
   // One checker = 10 cm.
   texture.repeat.set(size / 0.2, size / 0.2)
   texture.colorSpace = THREE.SRGBColorSpace
-  texture.magFilter = THREE.NearestFilter
+  texture.magFilter = THREE.LinearFilter
   texture.anisotropy = 8
   return texture
 }

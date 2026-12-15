@@ -287,12 +287,12 @@ export function ProjectFileContent() {
       {error && <p className="pfv-error" role="alert">{error}</p>}
       <header className="pfv-file-heading" title={activeFile}>
         <span>{activeFile || 'Select a file'}</span>
-        {activeFile && language === 'cpp' && <span className="pfv-compile-badge">COMPILE SOURCE</span>}
-        {typing && <span className="pfv-save-state typing" aria-live="polite">AGENT TYPING…</span>}
-        {activeFile && saving && <span className="pfv-save-state saving">SAVING…</span>}
-        {activeFile && !saving && dirty && <span className="pfv-save-state dirty">UNSAVED · CTRL+S</span>}
-        {activeFile && !saving && !dirty && !typing && content && <span className="pfv-save-state saved">SAVED</span>}
-        {activeFile && <span className="pfv-language" title="Editable — press Ctrl+S to save">{language === 'text' ? 'PLAIN' : language.toUpperCase()}</span>}
+        {activeFile && language === 'cpp' && <span className="pfv-compile-badge">Compiled</span>}
+        {typing && <span className="pfv-save-state typing" aria-live="polite">Agent typing…</span>}
+        {activeFile && saving && <span className="pfv-save-state saving">Saving…</span>}
+        {activeFile && !saving && dirty && <span className="pfv-save-state dirty">Unsaved · Ctrl+S</span>}
+        {activeFile && !saving && !dirty && !typing && content && <span className="pfv-save-state saved">Saved</span>}
+        {activeFile && <span className="pfv-language" title="Editable — press Ctrl+S to save">{language === 'text' ? 'Text' : language === 'cpp' ? 'C++' : language}</span>}
       </header>
       {lines ? <div className={`pfv-code${typing ? ' is-typing' : ''}`}>
         <div ref={gutter} className="pfv-gutter" aria-hidden="true">{Array.from({ length: lines }, (_, index) => <span key={index}>{index + 1}</span>)}</div>

@@ -395,126 +395,125 @@
   .hw-category { box-shadow: none; border: 1px solid var(--hw-line-strong); }
 }
 
-/* ══ Boxy Wireup edition ═════════════════════════════════════════════════
-   Matches the prompt page: square corners, hard outlines, #00a86b green,
-   draft grid, Orbitron / Space Grotesk / Space Mono (self-hosted). */
-@font-face { font-family: 'WireUp Orbitron'; src: url('/fonts/Orbitron-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
-@font-face { font-family: 'WireUp Grotesk'; src: url('/fonts/SpaceGrotesk.var.woff2') format('woff2'); font-weight: 300 700; font-display: swap; }
-@font-face { font-family: 'WireUp Space Mono'; src: url('/fonts/SpaceMono-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'WireUp Space Mono'; src: url('/fonts/SpaceMono-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
-
+/* ══ Studio edition ══════════════════════════════════════════════════════
+   The workspace on the shared design tokens (src/styles/tokens.css):
+   graphite surfaces, hairlines, Geist for UI and Geist Mono only for data,
+   one green accent for the primary action and live state.
+   Rules: .claude/skills/wireup-ui/SKILL.md. */
 .hardware-workspace {
-  --hw-green: #00a86b;
-  --hw-bg: light-dark(#f3f5f4, #0b0d0c);
-  --hw-panel: light-dark(#ffffff, #121514);
-  --hw-raised: light-dark(#f6f8f7, #1a1e1c);
-  --hw-hover: light-dark(#eaf7f1, #1d2a24);
-  --hw-press: light-dark(#d9f0e5, #22352c);
-  --hw-line: light-dark(#dfe4e1, #252b28);
-  --hw-line-strong: light-dark(#202832, #3a423e);
-  --hw-text: light-dark(#202832, #eef2f0);
-  --hw-muted: light-dark(#69727e, #8d9792);
-  --hw-accent: light-dark(#008a58, #2fd394);
-  --hw-accent-fill: #00a86b;
-  --hw-accent-fill-hover: #009560;
-  --hw-accent-fill-press: #008254;
-  --hw-accent-soft: light-dark(rgba(0, 168, 107, 0.12), rgba(0, 168, 107, 0.2));
-  --hw-focus: light-dark(rgba(0, 168, 107, 0.5), rgba(47, 211, 148, 0.55));
-  --hw-material: var(--hw-panel);
-  --hw-material-solid: var(--hw-panel);
-  --hw-edge: light-dark(#000000, #000000);
-  --hw-shadow-btn: none;
+  --hw-green: var(--accent-fill);
+  --hw-bg: var(--bg);
+  --hw-panel: var(--surface);
+  --hw-raised: var(--raised);
+  --hw-hover: var(--hover);
+  --hw-press: var(--press);
+  --hw-line: var(--line);
+  --hw-line-strong: var(--line-strong);
+  --hw-text: var(--text);
+  --hw-muted: var(--text-2);
+  --hw-accent: var(--accent);
+  --hw-accent-fill: var(--accent-fill);
+  --hw-accent-fill-hover: var(--accent-fill-hover);
+  --hw-accent-fill-press: var(--accent-fill-press);
+  --hw-accent-soft: var(--accent-soft);
+  --hw-focus: var(--accent-line);
+  --hw-material: color-mix(in srgb, var(--surface) 86%, transparent);
+  --hw-material-solid: var(--surface);
+  --hw-edge: var(--line-strong);
+  --hw-shadow-btn: var(--shadow-1);
   --hw-shadow-card: none;
-  --hw-shadow-float: 4px 4px 0 0 light-dark(rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0.9));
-  --hw-r-ctrl: 0px;
-  --hw-r-card: 0px;
-  --hw-r-float: 0px;
-  --hw-mono: 'WireUp Space Mono', 'Space Mono', ui-monospace, monospace;
-  font-family: 'WireUp Grotesk', 'Space Grotesk', system-ui, sans-serif;
+  --hw-shadow-float: var(--shadow-3);
+  --hw-r-ctrl: var(--r-md);
+  --hw-r-card: var(--r-lg);
+  --hw-r-float: var(--r-xl);
+  --hw-ease: var(--ease-out);
+  --hw-mono: var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
 }
+.hardware-workspace :is(button, input, select, textarea) { font-family: inherit; }
+.hardware-workspace :is(code, kbd, pre, samp, .mono) { font-family: var(--font-mono); }
 
-/* Square everything that the earlier layers rounded; keep pins round. */
-.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper, .hw-surface-toggle, .hw-sensor-segmented, .hw-chip, .hw-category, .hw-category summary > span, .hw-catalog-card, .hw-catalog-art, .hw-search, .hw-brand img, .hw-floating-tools, .hw-sensor-popup, .hw-scope-dialog, .hw-board-flash, .hw-sketch-dialog, .hw-notice, .hw-part-handle),
-.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper, .hw-surface-toggle, .hw-sensor-segmented) button { border-radius: 0 !important; }
-.hardware-workspace .hw-pin { border-radius: 50%; }
-
-/* Header: the green draft-grid bar. */
+/* Header: quiet chrome; the project title carries it. */
 .hardware-workspace .hw-header {
-  height: 48px;
-  min-height: 48px;
-  border-bottom: 2px solid var(--hw-edge);
-  background-color: var(--hw-green);
-  background-image:
-    linear-gradient(#ffffff1f 1px, transparent 1px),
-    linear-gradient(90deg, #ffffff1f 1px, transparent 1px);
-  background-size: 24px 24px;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  color: #ffffff;
+  height: 48px; min-height: 48px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px);
+  color: var(--text);
 }
-.hardware-workspace .hw-brand img { padding: 3px; border: 1px solid #ffffffa6; background: #ffffff1a; }
-.hardware-workspace .hw-brand span { font: 700 15px/1 'WireUp Orbitron', 'Orbitron', sans-serif; letter-spacing: -0.02em; color: #ffffff; }
-.hardware-workspace .hw-header-divider { background: #ffffff66; }
-.hardware-workspace .hw-project-link,
-.hardware-workspace .hw-header .hw-muted { color: #ffffffcc !important; font: 400 11px/1 var(--hw-mono); letter-spacing: 0.06em; text-transform: uppercase; }
-.hardware-workspace .hw-project-link:hover { color: #ffffff !important; }
-.hardware-workspace .hw-project-title { color: #ffffff; font-weight: 600; }
-.hardware-workspace .hw-header .hw-chip { padding: 3px 7px; border: 1px solid #ffffffb3 !important; background: #ffffff1f; color: #ffffff; font: 400 10px/1 var(--hw-mono); text-transform: uppercase; letter-spacing: 0.06em; }
-.hardware-workspace .hw-header .hw-icon-button { border: 1px solid #ffffffa6; background: transparent; color: #ffffff; }
-.hardware-workspace .hw-header .hw-icon-button:hover:not(:disabled) { background: #ffffff26; border-color: #ffffff; }
-.hardware-workspace .hw-header .hw-surface-toggle { background: #00000026; }
-.hardware-workspace .hw-header .hw-surface-toggle button { color: #ffffffcc; }
-.hardware-workspace .hw-header .hw-surface-toggle button.active { background: #ffffff; color: #202832; box-shadow: none; }
+.hardware-workspace .hw-brand img { border-radius: 6px; background: #000; }
+.hardware-workspace .hw-brand span { font: 600 14.5px/1 var(--font-ui); letter-spacing: -0.01em; text-transform: none; color: var(--text); }
+.hardware-workspace .hw-category summary > span:first-child::first-letter, .hardware-workspace .hw-category summary::first-letter { text-transform: uppercase; }
+/* File viewer: sentence-case status, data in mono. */
+.hardware-workspace .pfv-file-heading { font-family: var(--font-mono); font-size: 12px; }
+.hardware-workspace :is(.pfv-compile-badge, .pfv-save-state, .pfv-language) { font: 500 11.5px/1 var(--font-ui) !important; letter-spacing: 0 !important; text-transform: none !important; }
+.hardware-workspace .pfv-compile-badge { border-radius: 999px; }
+.hardware-workspace :is(.pfv-code-pre, .pfv-code-input, .pfv-gutter) { font-family: var(--font-mono) !important; font-feature-settings: 'calt' 0; }
+.hardware-workspace .hw-sensor-section-header, .hardware-workspace .hw-firmware-config .hw-config-help > span { text-transform: none; letter-spacing: 0; font-size: 11.5px; }
+.hardware-workspace .hw-header-divider { background: var(--line-strong); }
+.hardware-workspace .hw-project-link, .hardware-workspace .hw-header .hw-muted { color: var(--text-2) !important; font: 500 13px/1 var(--font-ui); letter-spacing: 0; text-transform: none; }
+.hardware-workspace .hw-project-link:hover { color: var(--text) !important; }
+.hardware-workspace .hw-project-title { color: var(--text); font-weight: 600; letter-spacing: -0.005em; }
+.hardware-workspace .hw-header .hw-chip { padding: 3px 8px; border: 1px solid var(--line) !important; border-radius: 999px; background: var(--raised); color: var(--text-2); font: 400 11.5px/1 var(--font-mono); text-transform: none; letter-spacing: 0; }
+.hardware-workspace .hw-header .hw-icon-button { border: 0; background: transparent; color: var(--text-2); box-shadow: none; }
+.hardware-workspace .hw-header .hw-icon-button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.hardware-workspace .hw-header .hw-surface-toggle { background: var(--raised); border: 1px solid var(--line); }
+.hardware-workspace .hw-header .hw-surface-toggle button { color: var(--text-2); }
+.hardware-workspace .hw-header .hw-surface-toggle button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
 
-/* Panels: crisp dividers, mono uppercase headings. */
-.hardware-workspace .hw-panel-heading { font: 700 10px/1.2 var(--hw-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--hw-text); }
-.hardware-workspace .hw-category { border-color: var(--hw-line); background: var(--hw-panel); box-shadow: none; }
-.hardware-workspace .hw-category summary { font-family: var(--hw-mono); letter-spacing: 0.08em; }
-.hardware-workspace .hw-catalog-card { border: 1px solid var(--hw-line); background: var(--hw-panel); box-shadow: none; }
-.hardware-workspace .hw-catalog-card:hover:not(:disabled) { border-color: var(--hw-line-strong); background: var(--hw-hover); }
-.hardware-workspace .hw-catalog-card strong { font-size: 10px; font-weight: 500; }
-.hardware-workspace .hw-search { border-color: var(--hw-line-strong); }
+/* Panels: sentence-case headings, hairlines. */
+.hardware-workspace .hw-panel-heading { font: 600 12.5px/1.2 var(--font-ui); letter-spacing: 0; text-transform: none; color: var(--text); }
+.hardware-workspace .hw-category { border-color: var(--line); background: var(--surface); box-shadow: none; }
+.hardware-workspace .hw-category summary { font-family: var(--font-ui); letter-spacing: 0; text-transform: none; }
+.hardware-workspace .hw-catalog-card { border: 1px solid var(--line); background: var(--surface); box-shadow: none; transition: border-color var(--d-hover) var(--ease-out), background-color var(--d-hover) var(--ease-out), transform var(--d-press) var(--ease-out); }
+.hardware-workspace .hw-catalog-card:hover:not(:disabled) { border-color: var(--line-strong); background: var(--raised); }
+.hardware-workspace .hw-catalog-card:active:not(:disabled) { transform: scale(0.97); }
+.hardware-workspace .hw-catalog-card strong { font-size: 11.5px; font-weight: 500; }
+.hardware-workspace .hw-search { border-color: var(--line); }
 
-/* Toolbar + tabs. */
-.hardware-workspace .hw-toolbar { border-bottom: 1px solid var(--hw-line); }
-.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper, .hw-surface-toggle) { padding: 0; gap: 0; border: 1px solid var(--hw-line-strong); background: var(--hw-panel); }
-.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper) button { font-family: var(--hw-mono); font-size: 10px; letter-spacing: 0.04em; }
-.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper) button[aria-selected=true] { background: light-dark(#202832, #eef2f0); color: light-dark(#ffffff, #0b0d0c); box-shadow: none; }
-.hardware-workspace .hw-actions button,
-.hardware-workspace .hw-icon-button { border: 1px solid var(--hw-line-strong); background: var(--hw-panel); box-shadow: none; }
-.hardware-workspace .hw-actions button:hover:not(:disabled),
-.hardware-workspace .hw-icon-button:hover:not(:disabled) { background: var(--hw-hover); }
-.hardware-workspace .hw-primary,
-.hardware-workspace .hw-actions .hw-primary {
-  border: 2px solid var(--hw-edge);
-  background: var(--hw-accent-fill);
-  color: #ffffff;
-  box-shadow: 2px 2px 0 0 var(--hw-edge);
-}
-.hardware-workspace .hw-primary:hover:not(:disabled) { background: var(--hw-accent-fill-hover); border-color: var(--hw-edge); }
-.hardware-workspace .hw-primary:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: none; }
+/* Toolbar + tabs: segmented controls with a raised pill. */
+.hardware-workspace .hw-toolbar { border-bottom: 1px solid var(--line); background: var(--bg); }
+.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper, .hw-surface-toggle) { padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raised); }
+.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper, .hw-surface-toggle) button { border: 0 !important; border-radius: 6px; font: 500 13px/1 var(--font-ui); letter-spacing: 0; text-transform: none; color: var(--text-2); background: transparent; box-shadow: none; }
+.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper) button:hover:not(:disabled) { color: var(--text); background: transparent; }
+.hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper) button[aria-selected=true] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1), 0 0 0 1px var(--line); }
+:root:not([data-theme='light']) .hardware-workspace :is(.hw-view-tabs, .hw-panel-flipper) button[aria-selected=true] { background: var(--hover); }
+.hardware-workspace .hw-actions button, .hardware-workspace .hw-icon-button { border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); font-weight: 500; }
+.hardware-workspace .hw-actions button:hover:not(:disabled), .hardware-workspace .hw-icon-button:hover:not(:disabled) { background: var(--hover); }
+.hardware-workspace .hw-actions button:active:not(:disabled), .hardware-workspace .hw-icon-button:active:not(:disabled) { transform: scale(0.97); }
+.hardware-workspace .hw-primary, .hardware-workspace .hw-actions .hw-primary { border: 1px solid transparent; background: var(--accent-fill); color: var(--on-accent); box-shadow: var(--shadow-1); }
+.hardware-workspace .hw-primary:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: transparent; }
+.hardware-workspace .hw-primary:active:not(:disabled) { background: var(--accent-fill-press); transform: scale(0.97); box-shadow: none; }
 
-/* Canvas: green draft grid. */
-.hardware-workspace .hw-circuit-panel { background: light-dark(#f7faf8, #0e1110); }
+/* Canvas: a quiet dot grid, the circuit carries the colour. */
+.hardware-workspace .hw-circuit-panel { background: var(--bg); }
 .hardware-workspace .hw-canvas-viewport {
-  background-image:
-    linear-gradient(light-dark(rgba(0, 168, 107, 0.16), rgba(0, 168, 107, 0.14)) 1px, transparent 1px),
-    linear-gradient(90deg, light-dark(rgba(0, 168, 107, 0.16), rgba(0, 168, 107, 0.14)) 1px, transparent 1px),
-    linear-gradient(light-dark(rgba(0, 168, 107, 0.06), rgba(0, 168, 107, 0.05)) 1px, transparent 1px),
-    linear-gradient(90deg, light-dark(rgba(0, 168, 107, 0.06), rgba(0, 168, 107, 0.05)) 1px, transparent 1px);
-  background-size: 40px 40px, 40px 40px, 8px 8px, 8px 8px;
+  background-image: radial-gradient(circle at 1px 1px, light-dark(rgba(22, 23, 26, 0.16), rgba(237, 237, 238, 0.1)) 1px, transparent 0);
+  background-size: 20px 20px;
 }
-.hardware-workspace .hw-canvas-hint { font-family: var(--hw-mono); font-size: 10px; }
+.hardware-workspace .hw-canvas-hint { font-family: var(--font-ui); font-size: 12px; color: var(--text-3); }
 .hardware-workspace .hw-canvas-hint:not(:has(svg)) { visibility: hidden; }
-.hardware-workspace .hw-floating-tools { border: 2px solid var(--hw-edge); background: var(--hw-panel); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.hardware-workspace .hw-floating-tools { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--hw-material); box-shadow: var(--shadow-2); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 
 /* Console dock + status bar. */
-.hardware-workspace .hw-dock { border-top: 2px solid var(--hw-edge); }
-.hardware-workspace .hw-dock nav button { font: 700 10px/1 var(--hw-mono); letter-spacing: 0.08em; text-transform: uppercase; }
-.hardware-workspace .hw-dock nav button.active { color: var(--hw-text); border-bottom-color: var(--hw-green); }
-.hardware-workspace .hw-statusbar { border-top: 1px solid var(--hw-line-strong); font-family: var(--hw-mono); font-size: 10px; letter-spacing: 0.03em; }
-.hardware-workspace .hw-statusbar .hw-connected i { box-shadow: none; }
+.hardware-workspace .hw-dock { border-top: 1px solid var(--line); }
+.hardware-workspace .hw-dock nav button { font: 500 12.5px/1 var(--font-ui); letter-spacing: 0; text-transform: none; color: var(--text-2); }
+.hardware-workspace .hw-dock nav button:hover { color: var(--text); }
+.hardware-workspace .hw-dock nav button.active { color: var(--text); border-bottom-color: var(--text); }
+.hardware-workspace .hw-statusbar { border-top: 1px solid var(--line); font: 400 11.5px/1 var(--font-ui); letter-spacing: 0; color: var(--text-3); }
+.hardware-workspace .hw-statusbar .hw-connected i { box-shadow: 0 0 0 3px var(--accent-soft); }
 
-/* Floating dialogs: hard offset shadow. */
-.hardware-workspace :is(.hw-sensor-popup, .hw-scope-dialog, .hw-board-flash, .hw-sketch-dialog) { border: 2px solid var(--hw-edge); box-shadow: var(--hw-shadow-float); }
-.hardware-workspace ::-webkit-scrollbar-thumb { border-radius: 0; }
+/* Floating dialogs: soft depth, a short pop in. */
+.hardware-workspace :is(.hw-sensor-popup, .hw-scope-dialog, .hw-board-flash, .hw-sketch-dialog) { border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-3); animation: wu-pop var(--d-pop) var(--ease-out); }
+.hardware-workspace ::-webkit-scrollbar-thumb { border-radius: 999px; }
+.hardware-workspace :is(.pfv, .pfv-code, .pfv-gutter, .pfv-code-editor) { background: var(--surface); border-color: var(--line); }
+.hardware-workspace .pfv-gutter { color: var(--text-3); }
+/* With a sliding indicator, the selected tab itself stays transparent. */
+.hardware-workspace :has(> .wu-tab-indicator) > button[aria-selected=true],
+.hardware-workspace :has(> .wu-tab-indicator) > button.active { background: transparent !important; box-shadow: none !important; }
+.hardware-workspace .pfv-compile-badge { padding: 3px 8px; border: 0; background: var(--accent-soft); color: var(--accent); }
+.hardware-workspace .pfv-language { padding: 3px 7px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text-2); }
+.hardware-workspace .pfv-save-state.saved { color: var(--text-3); }
+/* Switching design views: the new view settles in. */
+.hardware-workspace :is(.hw-circuit-panel, .phys-root, .hw-schematic-panel) { animation: wu-fade var(--d-enter) var(--ease-out) both; }

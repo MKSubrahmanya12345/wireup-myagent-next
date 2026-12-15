@@ -1,40 +1,64 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, ImagePlus, Lightbulb, LoaderCircle, PenLine, X } from 'lucide-react'
-import { hardwareApi } from '@/lib/hardware'
+import { ArrowUp, ImagePlus, LoaderCircle, X } from 'lucide-react'
+import { hardwareApi, type HardwareProjectSummary } from '@/lib/hardware'
 import { projectTitle } from '@/lib/project-title'
-import './prompt-home.css'
+import { AppShell } from './app-shell'
+import { updatedLabel } from '@/lib/relative-time'
+import { Segmented } from './ui/segmented'
 
 const IDEAS = [
-  'Temperature display on an OLED',
-  'Motion-activated night light',
-  'Servo that tracks a potentiometer',
-  'Traffic light with pedestrian button',
+  'A robotic arm that drops my pens into the pen stand',
+  'Temperature on an OLED, warning above 30 °C',
+  'Self-balancing robot with an MPU6050',
+  'Traffic light with a pedestrian button',
+]
+
+/** Hints shown in the empty composer, one at a time. */
+const HINTS = [
+  'Describe a device…',
+  'A plant monitor that beeps when the soil is dry',
+  'An ESP32 that posts the room temperature every minute',
+  'A two-joint arm that sorts red and blue blocks',
 ]
 
 type Mode = 'lite' | 'pro'
-
-/** Square-cap chip glyph from the Boxy Wireup mark. */
-function ChipMark() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden>
-      <rect x="6" y="6" width="12" height="12" />
-      <rect x="10" y="10" width="4" height="4" />
-      <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
-    </svg>
-  )
-}
 
 export function PromptHome() {
   const [prompt, setPrompt] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [ideasOpen, setIdeasOpen] = useState(true)
   const [mode, setMode] = useState<Mode>('lite')
   const [image, setImage] = useState<File | null>(null)
+  const [hint, setHint] = useState(0)
+  const [focused, setFocused] = useState(false)
+  const [recent, setRecent] = useState<HardwareProjectSummary[]>([])
   const textarea = useRef<HTMLTextAreaElement | null>(null)
   const fileInput = useRef<HTMLInputElement | null>(null)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    hardwareApi.listProjects({ signal: controller.signal })
+      .then(({ projects }) => setRecent([...projects].sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''))).slice(0, 3)))
+      .catch(() => { /* the list is a convenience */ })
+    return () => controller.abort()
+  }, [])
+
+  // Rotate the hint while the composer is empty and idle; stop once the user engages.
+  useEffect(() => {
+    if (prompt || focused) return
+    const timer = window.setInterval(() => setHint(i => (i + 1) % HINTS.length), 3600)
+    return () => window.clearInterval(timer)
+  }, [prompt, focused])
+
+  // Grow the composer with its content, up to a cap.
+  useEffect(() => {
+    const el = textarea.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`
+  }, [prompt])
 
   const create = async (description = prompt.trim()) => {
     if (busy) return
@@ -57,87 +81,76 @@ export function PromptHome() {
   const empty = !prompt.trim()
 
   return (
-    <div className="ph">
-      <div className="ph-grid" aria-hidden />
+    <AppShell>
+      <section className="ap-home wu-stagger">
+        <h1 style={{ '--i': 0 } as CSSProperties}>What should we build?</h1>
+        <p className="ap-lede" style={{ '--i': 1 } as CSSProperties}>
+          Describe a device. WireUp wires the circuit, writes and compiles the firmware, and simulates it, in 3D physics when it moves.
+        </p>
 
-      <header className="ph-top">
-        <Link to="/" className="ph-mark" aria-label="WireUp home"><ChipMark /></Link>
-        <nav className="ph-top-nav"><Link to="/examples" className="ph-top-link">EXAMPLES ↗</Link><Link to="/projects" className="ph-top-link">PROJECTS ↗</Link></nav>
-      </header>
-
-      <main className="ph-main">
-        <section className="ph-hero">
-          <span className="ph-corner ph-corner-tl" aria-hidden />
-          <span className="ph-corner ph-corner-tr" aria-hidden />
-          <span className="ph-corner ph-corner-bl" aria-hidden />
-          <span className="ph-corner ph-corner-br" aria-hidden />
-          <p className="ph-kicker">THE START OF SOMETHING REAL</p>
-          <h1 className="ph-title">WIREUP<span className="ph-dot" aria-hidden /></h1>
-        </section>
-
-        <form className="ph-form" onSubmit={event => { event.preventDefault(); build() }}>
-          <textarea
-            id="prototype-idea"
-            ref={textarea}
-            aria-label="Describe what you want to wire up"
-            placeholder="What do you want to wire up?"
-            value={prompt}
-            maxLength={16000}
-            onChange={event => setPrompt(event.target.value)}
-            onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); build() } }}
-          />
+        <form className="ap-composer" data-busy={busy || undefined} style={{ '--i': 2 } as CSSProperties}
+          onSubmit={event => { event.preventDefault(); build() }}>
+          <div className="ap-composer-field">
+            <textarea
+              id="prototype-idea"
+              ref={textarea}
+              rows={3}
+              aria-label="Describe what you want to build"
+              value={prompt}
+              maxLength={16000}
+              disabled={busy}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onChange={event => setPrompt(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); build() } }}
+            />
+            {!prompt && <span key={focused ? 'f' : hint} className="ap-hint" aria-hidden>{focused ? HINTS[0] : HINTS[hint]}</span>}
+          </div>
           {image && (
-            <div className="ph-attachment">
+            <div className="ap-attachment">
               <ImagePlus size={14} aria-hidden />
               <span>{image.name}</span>
-              <button type="button" aria-label="Remove image" onClick={() => setImage(null)}><X size={14} /></button>
+              <button type="button" aria-label="Remove image" onClick={() => setImage(null)}><X size={13} /></button>
             </div>
           )}
-          <div className="ph-bar">
-            <div className="ph-tools">
-              <button type="button" className="ph-tool" aria-label="Show ideas" aria-pressed={ideasOpen} onClick={() => setIdeasOpen(open => !open)}>
-                <Lightbulb size={20} strokeWidth={1.75} />
-              </button>
-              <button type="button" className="ph-tool" aria-label="Attach image" onClick={() => fileInput.current?.click()}>
-                <ImagePlus size={20} strokeWidth={1.75} />
-              </button>
-              <button type="button" className="ph-tool" aria-label="Write" onClick={() => textarea.current?.focus()}>
-                <PenLine size={20} strokeWidth={1.75} />
-              </button>
-              <input
-                ref={fileInput}
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={event => { setImage(event.target.files?.[0] ?? null); event.target.value = '' }}
-              />
-            </div>
-            <div className="ph-send">
-              <select className="ph-mode" aria-label="Mode" value={mode} onChange={event => setMode(event.target.value as Mode)}>
-                <option value="lite">Lite</option>
-                <option value="pro">Pro</option>
-              </select>
-              <button type="submit" className="ph-submit" disabled={busy || empty} aria-label="Build">
-                {busy ? <LoaderCircle size={20} className="ph-spin" /> : <ArrowRight size={20} strokeWidth={2} />}
-              </button>
-            </div>
+          <div className="ap-composer-bar">
+            <button type="button" className="ap-icon" aria-label="Attach an image" title="Attach an image" onClick={() => fileInput.current?.click()}>
+              <ImagePlus size={16} />
+            </button>
+            <input ref={fileInput} type="file" accept="image/*" hidden
+              onChange={event => { setImage(event.target.files?.[0] ?? null); event.target.value = '' }} />
+            <span className="ap-spacer" />
+            <Segmented<Mode> label="Agent mode" size="sm" value={mode} onChange={setMode} options={[
+              { value: 'lite', label: 'Lite', title: 'Faster, for small builds' },
+              { value: 'pro', label: 'Pro', title: 'Plans first, for bigger builds' },
+            ]} />
+            <button type="submit" className="ap-send" disabled={busy || empty} aria-label="Build">
+              {busy ? <LoaderCircle size={16} className="ap-spin" /> : <ArrowUp size={16} strokeWidth={2.25} />}
+            </button>
           </div>
         </form>
 
-        {error && <p role="alert" className="ph-error">{error}</p>}
+        {error && <p role="alert" className="ap-error">{error}</p>}
 
-        {ideasOpen && (
-          <ul className="ph-ideas" aria-label="Ideas">
-            {IDEAS.map(value => (
-              <li key={value}>
-                <button type="button" onClick={() => { setPrompt(value); textarea.current?.focus() }}>{value} ↗</button>
-              </li>
+        <div className="ap-ideas" style={{ '--i': 3 } as CSSProperties}>
+          {IDEAS.map(value => (
+            <button key={value} type="button" onClick={() => { setPrompt(value); textarea.current?.focus() }}>{value}</button>
+          ))}
+        </div>
+
+        {recent.length > 0 && (
+          <div className="ap-recent" style={{ '--i': 4 } as CSSProperties}>
+            <div className="ap-recent-head"><span>Continue</span><Link to="/projects">All projects</Link></div>
+            {recent.map(project => (
+              <Link key={project.id} to={`/project/${project.id}`} className="ap-recent-row">
+                <span className="ap-recent-name">{project.name}</span>
+                <span className="ap-mono">{project.board && project.board !== 'unselected' ? project.board : '—'}</span>
+                <span className="ap-recent-time">{updatedLabel(project.updated_at)}</span>
+              </Link>
             ))}
-          </ul>
+          </div>
         )}
-
-        <p className="ph-tagline">A LITTLE SPARK. A BIG POSSIBILITY.</p>
-      </main>
-    </div>
+      </section>
+    </AppShell>
   )
 }

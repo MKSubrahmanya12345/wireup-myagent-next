@@ -8,6 +8,7 @@ import type { HardwareRuntime } from '../../hardware/runtime'
 import type { HardwareProject } from '../../lib/hardware'
 import type { CoSimulation, CoSimEvent, GoalResult } from '../../physics/cosim'
 import { DEFAULT_OVERLAYS, WorldRenderer, type CameraPreset, type Overlays } from '../../physics/render'
+import { TabIndicator } from '../ui/tab-indicator'
 import './physics-view.css'
 
 type Props = { runtime: HardwareRuntime | null; project: HardwareProject | null; running: boolean }
@@ -108,7 +109,7 @@ export function PhysicsView({ runtime, project, running }: Props) {
           {!running && <button onClick={() => setFreeRun(v => !v)} aria-pressed={freeRun} title="Run the world without firmware (motors limp)">{freeRun ? <Pause size={14} /> : <Play size={14} />}<span>{freeRun ? 'Pause' : 'Physics only'}</span></button>}
           <button onClick={() => runtime?.resetPhysics()} title="Put every body back where the world starts"><RotateCcw size={14} /><span>Reset world</span></button>
           <i />
-          {(['iso', 'front', 'side', 'top'] as CameraPreset[]).map(p => <button key={p} onClick={() => camera(p)} title={`${p} view`}><Camera size={13} /><span>{p}</span></button>)}
+          {(['iso', 'front', 'side', 'top'] as CameraPreset[]).map(p => <button key={p} onClick={() => camera(p)} title={`${p[0].toUpperCase() + p.slice(1)} view`}><Camera size={13} /><span>{p[0].toUpperCase() + p.slice(1)}</span></button>)}
           <i />
           <button aria-pressed={overlays.com} onClick={() => toggle('com')} title="Centre of mass of every body, projected to the floor"><CircleDot size={13} /><span>COM</span></button>
           <button aria-pressed={overlays.inertia} onClick={() => toggle('inertia')} title="Equivalent inertia boxes"><Box size={13} /><span>Inertia</span></button>
@@ -129,7 +130,7 @@ export function PhysicsView({ runtime, project, running }: Props) {
           <div><strong>{project.physics.world_xml.match(/<mujoco[^>]*model="([^"]+)"/)?.[1] ?? 'Physics world'}</strong><span>{sim.world.summary.total_mass_kg} kg · {sim.world.summary.counts.bodies} bodies · {sim.world.summary.counts.joints} joints</span></div>
           {problems > 0 && <span className="phys-badge is-warn" title="Wiring and model warnings"><AlertTriangle size={12} />{problems}</span>}
         </header>
-        <nav className="phys-tabs" role="tablist">
+        <nav className="phys-tabs" role="tablist"><TabIndicator />
           {(['live', 'goals', 'check', 'events'] as const).map(t => (
             <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
               {t === 'live' ? 'Live' : t === 'goals' ? `Goals ${live.goals.length && live.time > 0 ? `${goalsPassed}/${live.goals.length}` : live.goals.length || ''}` : t === 'check' ? 'Design check' : `Events ${live.events.length || ''}`}
