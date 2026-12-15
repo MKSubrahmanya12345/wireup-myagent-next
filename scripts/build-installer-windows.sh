@@ -115,12 +115,8 @@ cp -a "$BACKEND_SRC/backend/migrations" "$PAYLOAD/python/backend/"
 mkdir -p "$PAYLOAD/python/langgraph-agent"
 cp -a "$ROOT/langgraph-agent/lgraph_agent" "$PAYLOAD/python/langgraph-agent/"
 cp -a "$ROOT/langgraph-agent/requirements.txt" "$PAYLOAD/python/langgraph-agent/"
-# Optional model credentials / relay config. The release workflow creates this
-# file from the AGENT_ENV_FILE secret so downloaded installers can reach a model
-# without the user configuring anything.
-if [[ -f "$ROOT/langgraph-agent/.env" ]]; then
-  cp -a "$ROOT/langgraph-agent/.env" "$PAYLOAD/python/langgraph-agent/.env"
-fi
+# No model keys in installers: the agent uses PROVIDER=wireup (the WireUp server
+# holds the keys). Never bundle a local langgraph-agent/.env.
 # The backend resolves this file from ROOT/frontend/public in the installed
 # layout. Without it the Windows package falls back to a builtin catalog and
 # loses components added after that fallback was defined (same as Linux).

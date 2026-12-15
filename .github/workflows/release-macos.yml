@@ -42,14 +42,11 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Stage agent environment
+      # Model keys are never shipped in installers: the desktop agent calls the
+      # model through the WireUp server (PROVIDER=wireup), which holds the keys.
+      - name: Make sure no agent .env is bundled
         shell: bash
-        env:
-          AGENT_ENV_FILE: ${{ secrets.AGENT_ENV_FILE }}
-        run: |
-          if [ -n "${AGENT_ENV_FILE:-}" ]; then
-            printf '%s\n' "$AGENT_ENV_FILE" > langgraph-agent/.env
-          fi
+        run: rm -f langgraph-agent/.env
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

@@ -72,12 +72,8 @@ cp -a "$BACKEND_SRC/backend/migrations" "$WORK/payload/python/backend/"
 mkdir -p "$WORK/payload/python/langgraph-agent"
 cp -a "$ROOT/langgraph-agent/lgraph_agent" "$WORK/payload/python/langgraph-agent/"
 cp -a "$ROOT/langgraph-agent/requirements.txt" "$WORK/payload/python/langgraph-agent/"
-# Optional model credentials / relay config. The release workflow creates this
-# file from the AGENT_ENV_FILE secret so downloaded installers can reach a model
-# without the user configuring anything.
-if [[ -f "$ROOT/langgraph-agent/.env" ]]; then
-  cp -a "$ROOT/langgraph-agent/.env" "$WORK/payload/python/langgraph-agent/.env"
-fi
+# No model keys in installers: the agent uses PROVIDER=wireup (the WireUp server
+# holds the keys). Never bundle a local langgraph-agent/.env.
 # The backend catalog resolves this file from ROOT/frontend/public in the
 # installed layout (vendor/ is not shipped there). Without it the backend
 # fails at import with "Unknown component type ...".

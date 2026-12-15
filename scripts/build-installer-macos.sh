@@ -100,9 +100,8 @@ cp -a "$BACKEND_SRC/backend/migrations" "$PAYLOAD/python/backend/"
 mkdir -p "$PAYLOAD/python/langgraph-agent"
 cp -a "$ROOT/langgraph-agent/lgraph_agent" "$PAYLOAD/python/langgraph-agent/"
 cp -a "$ROOT/langgraph-agent/requirements.txt" "$PAYLOAD/python/langgraph-agent/"
-if [[ -f "$ROOT/langgraph-agent/.env" ]]; then
-  cp -a "$ROOT/langgraph-agent/.env" "$PAYLOAD/python/langgraph-agent/.env"
-fi
+# No model keys in installers: the agent uses PROVIDER=wireup (the WireUp server
+# holds the keys). Never bundle a local langgraph-agent/.env.
 cp -a "$BACKEND_SRC/frontend/public/components-metadata.json" "$PAYLOAD/python/frontend/public/"
 if [[ -d "$BACKEND_SRC/frontend/public/example-thumbnails" ]]; then
   cp -a "$BACKEND_SRC/frontend/public/example-thumbnails" "$PAYLOAD/python/frontend/public/"
