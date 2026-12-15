@@ -1,0 +1,52 @@
+<mujoco model="pen_arm">
+  <option timestep="0.001"/>
+  <worldbody>
+    <light pos="0 0 1" dir="0 0 -1"/>
+    <geom name="desk" type="plane" size="0.5 0.5 0.01" rgba="0.8 0.75 0.65 1"/>
+    <body name="base" pos="0 0 0">
+      <geom type="cylinder" size="0.05 0.025" pos="0 0 0.025" rgba="0.15 0.15 0.15 1" mass="0.4"/>
+      <body name="turret" pos="0 0 0.05">
+        <joint name="base_yaw" type="hinge" axis="0 0 1" range="-90 90"/>
+        <geom type="box" size="0.03 0.03 0.012" pos="0 0 0.012" rgba="0.9 0.5 0.1 1" mass="0.08"/>
+        <geom type="box" size="0.02 0.01 0.0195" pos="0 0 0.0" rgba="0.1 0.1 0.1 1" mass="0.055"/>
+        <body name="upper_arm" pos="0 0 0.03">
+          <joint name="shoulder" type="hinge" axis="0 -1 0" range="0 150"/>
+          <geom type="box" size="0.065 0.012 0.006" pos="0.065 0 0" rgba="0.9 0.5 0.1 1" mass="0.04"/>
+          <geom type="box" size="0.02 0.01 0.0195" pos="0 0.025 0" rgba="0.1 0.1 0.1 1" mass="0.055"/>
+          <body name="forearm" pos="0.13 0 0">
+            <joint name="elbow" type="hinge" axis="0 -1 0" range="-160 0"/>
+            <geom type="box" size="0.065 0.01 0.005" pos="0.065 0 0" rgba="0.9 0.5 0.1 1" mass="0.03"/>
+            <geom type="box" size="0.02 0.01 0.0195" pos="0 0.022 0" rgba="0.1 0.1 0.1 1" mass="0.055"/>
+            <body name="gripper" pos="0.13 0 0">
+              <joint name="wrist" type="hinge" axis="0 -1 0" range="-90 90"/>
+              <geom type="box" size="0.012 0.025 0.02" pos="0 0 -0.02" rgba="0.1 0.1 0.1 1" mass="0.02"/>
+              <body name="finger_l" pos="0 0.016 -0.06">
+                <joint name="finger_l" type="slide" axis="0 -1 0" range="0 0.012"/>
+                <geom type="box" size="0.008 0.002 0.02" friction="1 0.005 0.0001" rgba="0.3 0.3 0.3 1" mass="0.004"/>
+              </body>
+              <body name="finger_r" pos="0 -0.016 -0.06">
+                <joint name="finger_r" type="slide" axis="0 1 0" range="0 0.012"/>
+                <geom type="box" size="0.008 0.002 0.02" friction="1 0.005 0.0001" rgba="0.3 0.3 0.3 1" mass="0.004"/>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="pen" pos="0.1273 -0.1273 0.0705">
+      <freejoint/>
+      <geom type="capsule" size="0.0055 0.065" rgba="0.1 0.2 0.9 1" mass="0.01" friction="0.5 0.005 0.0001"/>
+    </body>
+    <body name="pen_stand" pos="0.1273 0.1273 0">
+      <geom type="box" size="0.024 0.002 0.03" pos="0 0.022 0.03" rgba="0.2 0.4 0.8 1" mass="0.03"/><geom type="box" size="0.024 0.002 0.03" pos="0 -0.022 0.03" rgba="0.2 0.4 0.8 1" mass="0.03"/><geom type="box" size="0.002 0.02 0.03" pos="0.022 0 0.03" rgba="0.2 0.4 0.8 1" mass="0.03"/><geom type="box" size="0.002 0.02 0.03" pos="-0.022 0 0.03" rgba="0.2 0.4 0.8 1" mass="0.03"/>
+      <site name="stand_inside" type="box" size="0.02 0.02 0.05" pos="0 0 0.05" rgba="0 1 0 0.15"/>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="base" body2="turret"/>
+    <exclude body1="turret" body2="upper_arm"/>
+  </contact>
+  <equality>
+    <joint joint1="finger_r" joint2="finger_l" polycoef="0 1 0 0 0"/>
+  </equality>
+</mujoco>

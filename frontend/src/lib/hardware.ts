@@ -1,4 +1,5 @@
 import { apiHeaders, API_BASE_URL, apiUrl } from './api-base'
+import type { PhysicsWorld } from '../physics/world'
 
 export type HardwarePin = { name: string; x?: number; y?: number }
 export type HardwareComponent = {
@@ -38,6 +39,7 @@ export type HardwareProject = {
   software?: { enabled?: boolean; hosted_slug?: string | null; title?: string; baud_rate?: number } | null
   history: { revision: number; operation: string }[]; compiler: CompilerResult | null
   runtime_token: string; created_at: string; updated_at: string
+  physics?: PhysicsWorld | null
 }
 export type HardwareProjectSummary = Pick<HardwareProject, 'id' | 'name' | 'board' | 'revision' | 'created_at' | 'updated_at'>
 export type CatalogComponent = {

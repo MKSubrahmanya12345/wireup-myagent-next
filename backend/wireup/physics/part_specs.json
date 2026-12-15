@@ -1,0 +1,200 @@
+{
+  "servos": [
+    {
+      "model": "sg90",
+      "label": "TowerPro SG90 (9 g micro, plastic gears)",
+      "stall_torque_nm": 0.177,
+      "stall_torque_kgcm": 1.8,
+      "at_v": 4.8,
+      "speed_s_per_60deg": 0.1,
+      "stall_current_a": 0.65,
+      "voltage_range": [
+        3.5,
+        6
+      ],
+      "pulse_us": [
+        544,
+        2400
+      ],
+      "travel_deg": 180,
+      "mass_kg": 0.009,
+      "case_m": [
+        0.0228,
+        0.0122,
+        0.0285
+      ],
+      "price_usd": 2,
+      "notes": "Fine for grippers and wrists of very light arms. Plastic gears strip under shock loads."
+    },
+    {
+      "model": "mg90s",
+      "label": "TowerPro MG90S (13 g micro, metal gears)",
+      "stall_torque_nm": 0.196,
+      "stall_torque_kgcm": 2,
+      "at_v": 4.8,
+      "speed_s_per_60deg": 0.1,
+      "stall_current_a": 0.7,
+      "voltage_range": [
+        3.5,
+        6
+      ],
+      "pulse_us": [
+        544,
+        2400
+      ],
+      "travel_deg": 180,
+      "mass_kg": 0.0134,
+      "case_m": [
+        0.0228,
+        0.0122,
+        0.0285
+      ],
+      "price_usd": 4,
+      "notes": "SG90 footprint with metal gears; the usual gripper servo."
+    },
+    {
+      "model": "mg996r",
+      "label": "TowerPro MG996R (55 g standard, metal gears)",
+      "stall_torque_nm": 0.922,
+      "stall_torque_kgcm": 9.4,
+      "at_v": 4.8,
+      "speed_s_per_60deg": 0.17,
+      "stall_current_a": 2.5,
+      "voltage_range": [
+        4,
+        7.2
+      ],
+      "pulse_us": [
+        544,
+        2400
+      ],
+      "travel_deg": 180,
+      "mass_kg": 0.055,
+      "case_m": [
+        0.0407,
+        0.0197,
+        0.0429
+      ],
+      "price_usd": 6,
+      "notes": "The common shoulder/elbow servo for desk arms. Draws up to 2.5 A at stall: never power it from a board 5V pin."
+    },
+    {
+      "model": "ds3218",
+      "label": "DS3218 (60 g high-torque digital)",
+      "stall_torque_nm": 1.863,
+      "stall_torque_kgcm": 19,
+      "at_v": 5,
+      "speed_s_per_60deg": 0.16,
+      "stall_current_a": 3,
+      "voltage_range": [
+        4.8,
+        6.8
+      ],
+      "pulse_us": [
+        500,
+        2500
+      ],
+      "travel_deg": 270,
+      "mass_kg": 0.06,
+      "case_m": [
+        0.04,
+        0.02,
+        0.0405
+      ],
+      "price_usd": 14,
+      "notes": "270° travel (500–2500 µs). For shoulders of longer arms or heavier payloads."
+    }
+  ],
+  "dc_motors": [
+    {
+      "model": "tt-48",
+      "label": "Yellow TT gearmotor 1:48 (3–6 V)",
+      "nominal_v": 6,
+      "stall_torque_nm": 0.078,
+      "no_load_rpm": 200,
+      "stall_current_a": 1.2,
+      "gear_ratio": 48,
+      "mass_kg": 0.03,
+      "price_usd": 2,
+      "notes": "Cheap robot-car motor. Large backlash and low torque: weak for balancing robots."
+    },
+    {
+      "model": "n20-100",
+      "label": "N20 micro gearmotor 1:100 (6 V)",
+      "nominal_v": 6,
+      "stall_torque_nm": 0.098,
+      "no_load_rpm": 300,
+      "stall_current_a": 0.6,
+      "gear_ratio": 100,
+      "mass_kg": 0.01,
+      "price_usd": 4,
+      "notes": "Small and precise; usually paired with a hall encoder."
+    },
+    {
+      "model": "jga25-370",
+      "label": "JGA25-370 gearmotor 1:34 (12 V)",
+      "nominal_v": 12,
+      "stall_torque_nm": 0.392,
+      "no_load_rpm": 280,
+      "stall_current_a": 2.2,
+      "gear_ratio": 34,
+      "mass_kg": 0.095,
+      "price_usd": 9,
+      "notes": "The common motor for self-balancing robots: enough torque and speed at 12 V."
+    }
+  ],
+  "steppers": [
+    {
+      "model": "nema17",
+      "label": "NEMA 17 (1.8°, 40 N·cm)",
+      "step_deg": 1.8,
+      "holding_torque_nm": 0.4,
+      "rated_current_a": 1.5,
+      "mass_kg": 0.28,
+      "price_usd": 10
+    },
+    {
+      "model": "nema17-pancake",
+      "label": "NEMA 17 pancake (1.8°, 13 N·cm)",
+      "step_deg": 1.8,
+      "holding_torque_nm": 0.13,
+      "rated_current_a": 1,
+      "mass_kg": 0.13,
+      "price_usd": 9
+    }
+  ],
+  "drivers": [
+    {
+      "component_type": "motor-driver-tb6612fng",
+      "id": "tb6612fng",
+      "label": "TB6612FNG",
+      "r_on_ohm": 0.5,
+      "drop_v": 0,
+      "continuous_a": 1.2,
+      "peak_a": 3.2,
+      "min_vm": 2.5,
+      "max_vm": 13.5
+    },
+    {
+      "component_type": "motor-driver-l293d",
+      "id": "l293d",
+      "label": "L293D",
+      "r_on_ohm": 0,
+      "drop_v": 1.4,
+      "continuous_a": 0.6,
+      "peak_a": 1.2,
+      "min_vm": 4.5,
+      "max_vm": 36
+    }
+  ],
+  "brownout_v": {
+    "arduino-uno": 2.7,
+    "arduino-nano": 2.7,
+    "arduino-mega": 2.7,
+    "pi-pico": 3,
+    "pi-pico-w": 3,
+    "esp32-s3": 3,
+    "esp32-c3": 3
+  },
+  "generated_from": "frontend/src/physics/specs.ts"
+}

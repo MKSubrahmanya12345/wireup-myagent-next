@@ -908,6 +908,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
    * Used by the oscilloscope / logic analyzer.
    */
   public onPinChangeWithTime: ((pin: number, state: boolean, timeMs: number) => void) | null = null;
+  /** WireUp physics co-simulation: called every ~1 ms of guest time, mid-frame. */
+  public onTimeSlice: (() => void) | null = null;
+  private nextSliceCycle = 0;
   /**
    * The other half of that channel: levels the CIRCUIT puts on a pin.
    * avr8js notifies a port listener on a PORT/DDR write and on nothing else,
@@ -1528,6 +1531,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
           // aren't merged or lost at the frame boundary. 256 cycles is far finer
           // than any audible pulse yet light enough not to perturb frame pacing.
           if ((i & 0xff) === 0) this.pollPwmRegisters();
+          if (this.onTimeSlice !== null && this.cpu.cycles >= this.nextSliceCycle) {
+            this.nextSliceCycle = this.cpu.cycles + 16_000;
+            this.onTimeSlice();
+          }
         }
 
         // Final poll at the frame edge to catch the last change.

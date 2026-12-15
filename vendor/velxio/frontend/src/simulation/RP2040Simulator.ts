@@ -1635,6 +1635,10 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    * cannot emulate 125 MHz in real time. Exposed (not private) so the
    * real-time scheduler can be driven deterministically in tests without rAF.
    */
+  /** WireUp physics co-simulation: called every ~1 ms of guest time, mid-frame. */
+  public onTimeSlice: (() => void) | null = null;
+  private nextSliceAt = 0;
+
   runFrameForTime(deltaMs: number): { cyclesAdvanced: number; instructionsExecuted: number } {
     if (!this.rp2040) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
     // Guard against NaN/negative deltas and clamp the upper bound so a single
@@ -1696,7 +1700,12 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
         cyclesDone += this.execOne(core, clock, pioDiv);
         instructionsExecuted++;
       }
+      if (this.onTimeSlice !== null && cyclesDone >= this.nextSliceAt) {
+        this.nextSliceAt = cyclesDone + 125_000;
+        this.onTimeSlice();
+      }
     }
+    this.nextSliceAt = 0;
     return { cyclesAdvanced: cyclesDone, instructionsExecuted };
   }
 

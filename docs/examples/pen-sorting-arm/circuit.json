@@ -1,0 +1,207 @@
+{
+  "board": "arduino-uno",
+  "components": [
+    {
+      "type": "power-supply",
+      "id": "psu",
+      "x": 520,
+      "y": 60,
+      "properties": {
+        "voltage": 6,
+        "currentLimit": 5
+      }
+    },
+    {
+      "type": "servo",
+      "id": "servo_base",
+      "x": 520,
+      "y": 160
+    },
+    {
+      "type": "servo",
+      "id": "servo_shoulder",
+      "x": 520,
+      "y": 250
+    },
+    {
+      "type": "servo",
+      "id": "servo_elbow",
+      "x": 520,
+      "y": 340
+    },
+    {
+      "type": "servo",
+      "id": "servo_wrist",
+      "x": 520,
+      "y": 430
+    },
+    {
+      "type": "servo",
+      "id": "servo_grip",
+      "x": 520,
+      "y": 520
+    }
+  ],
+  "wires": [
+    {
+      "from": {
+        "component": "servo_base",
+        "pin": "PWM"
+      },
+      "to": {
+        "component": "board",
+        "pin": "9"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_base",
+        "pin": "V+"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "SIG"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_base",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_shoulder",
+        "pin": "PWM"
+      },
+      "to": {
+        "component": "board",
+        "pin": "10"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_shoulder",
+        "pin": "V+"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "SIG"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_shoulder",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_elbow",
+        "pin": "PWM"
+      },
+      "to": {
+        "component": "board",
+        "pin": "11"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_elbow",
+        "pin": "V+"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "SIG"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_elbow",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_wrist",
+        "pin": "PWM"
+      },
+      "to": {
+        "component": "board",
+        "pin": "6"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_wrist",
+        "pin": "V+"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "SIG"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_wrist",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_grip",
+        "pin": "PWM"
+      },
+      "to": {
+        "component": "board",
+        "pin": "5"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_grip",
+        "pin": "V+"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "SIG"
+      }
+    },
+    {
+      "from": {
+        "component": "servo_grip",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "psu",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "psu",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND.1"
+      }
+    }
+  ]
+}

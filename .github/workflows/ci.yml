@@ -38,3 +38,9 @@ jobs:
       - run: npm --prefix frontend ci --no-audit --no-fund
       - run: npm --prefix frontend run lint
       - run: npm --prefix frontend run build
+      - name: Physics co-simulation self-test (real MuJoCo)
+        run: npm --prefix frontend run test:physics
+      - name: Part specs used by the backend match the frontend models
+        run: |
+          npm --prefix frontend run physics:specs
+          git diff --exit-code backend/wireup/physics/part_specs.json

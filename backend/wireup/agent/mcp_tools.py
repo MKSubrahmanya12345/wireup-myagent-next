@@ -53,7 +53,9 @@ INSTRUCTIONS = """WireUp provides MCP tools for hardware, simulation, and physic
 
 Tool sets:
 - OpenCode native tools (write/edit/terminal, read, grep, glob, web): write ALL companion/software code with these, into the project directory under the configured WireUp projects root (~/wireup-projects by default, or WIREUP_PROJECTS_DIR).
-- WireUp MCP tools (wireup_*): use them for project selection, board, components, wiring, the canonical firmware source, compile, simulation, serial output, verification, and physical prototyping/physics-sim bridge workflows.
+- WireUp MCP tools (wireup_*): use them for project selection, board, components, wiring, the canonical firmware source, compile, simulation, serial output, verification, and the 3D physics co-simulation.
+
+Anything that moves (robot arm, gripper, balancing robot, car, pan-tilt, conveyor): call `physics_reference` first. Build the circuit, then `set_physics_world` (MuJoCo MJCF + links from servos/motors/sensors to joints/sites + goals), fix what it reports, run `check_physics_design` and choose parts and supplies that pass, compile, then `run_physics` and iterate on the firmware and design until every goal passes with no stall or brown-out events. The physics engine runs in the WireUp app's 3D bench, which the user watches live.
 
 Fast build workflow (think once, then build concurrently):
 1. Call `status`, then `select_project` / `create_project` (if no project is selected).
@@ -440,6 +442,25 @@ class _CompletePrototypeRunArgs(_ToolArgs):
     logs: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class _SetPhysicsWorldArgs(_ToolArgs):
+    world_xml: str = Field(min_length=20, max_length=400_000, description='Complete MuJoCo MJCF document (<mujoco>…</mujoco>): metres, kilograms, z up, angles in degrees. Inline only: no <include> or asset files.')
+    links: list[dict[str, Any]] = Field(default_factory=list, max_length=48, description='Ties canvas components to the world. Servo/dc-motor/stepper/potentiometer: {component, joint, model?, zero_deg?, direction?, horn_radius_m?}. mpu6050/hc-sr04/pushbutton/tilt-switch/hx711: {component, site, threshold_n?}.')
+    goals: list[dict[str, Any]] = Field(default_factory=list, max_length=24, description='Pass/fail checks: body_in_site, body_upright, body_above, joint_reaches, contact, body_moves, no_event. See physics_reference.')
+    disturbances: list[dict[str, Any]] = Field(default_factory=list, max_length=20, description='Scheduled pushes: {at_s, body, force_n: [x,y,z], duration_s?}.')
+    payloads: list[dict[str, Any]] = Field(default_factory=list, max_length=10, description='Extra carried mass for the static torque check: {body, mass_kg}.')
+    expected_revision: int | None = None
+
+
+class _RunPhysicsArgs(_ToolArgs):
+    duration_s: float = Field(default=5, ge=0.1, le=60, description='Simulated seconds to run (the firmware restarts at t=0 with the world in its starting pose).')
+
+
+class _PushBodyArgs(_ToolArgs):
+    body: str = Field(min_length=1, max_length=120)
+    force_n: list[float] = Field(min_length=3, max_length=3, description='World-frame force [x, y, z] in newtons, applied at the body centre of mass.')
+    duration_s: float = Field(default=0.1, gt=0, le=2)
+
+
 _SCHEMAS: dict[str, type[BaseModel]] = {    'read_project': _EmptyArgs,
     'search_components': _SearchComponentsArgs,
     'search_example_requirements': _SearchExamplesArgs,
@@ -489,18 +510,13 @@ _SCHEMAS: dict[str, type[BaseModel]] = {    'read_project': _EmptyArgs,
     'verify_fullstack': _VerifyFullstackArgs,
     'publish_hosted_app': _PublishHostedAppArgs,
     'calculator': _CalculatorArgs,
-    'list_prototype_templates': _EmptyArgs,
-    'export_prototype_manifest': _PrototypeProjectArgs,
-    'list_physical_prototypes': _PrototypeProjectArgs,
-    'create_physical_prototype': _CreatePrototypeArgs,
-    'read_physical_prototype': _PrototypeIdArgs,
-    'update_physical_prototype': _UpdatePrototypeArgs,
-    'refresh_prototype_manifest': _PrototypeIdArgs,
-    'suggest_prototype_mappings': _PrototypeIdArgs,
-    'delete_physical_prototype': _PrototypeIdArgs,
-    'run_physical_prototype': _RunPrototypeArgs,
-    'complete_prototype_run': _CompletePrototypeRunArgs,
-    'list_prototype_runs': _PrototypeIdArgs,
+    'physics_reference': _EmptyArgs,
+    'set_physics_world': _SetPhysicsWorldArgs,
+    'read_physics_world': _EmptyArgs,
+    'check_physics_design': _EmptyArgs,
+    'run_physics': _RunPhysicsArgs,
+    'read_physics': _EmptyArgs,
+    'push_physics_body': _PushBodyArgs,
 }
 _DESCRIPTIONS: dict[str, str] = {
     'read_project': 'Read the selected project board, revision, placed components, wires, and firmware metadata.',
@@ -552,18 +568,13 @@ _DESCRIPTIONS: dict[str, str] = {
     'verify_fullstack': 'Boot/reload the project inside the WireUp Software Box, check contract alignment, probe live HTTP routes, and inspect server logs + browser JS diagnostics.',
     'publish_hosted_app': 'Bundle and publish the companion web + Software Box app (plus optional compiled `.hex` for 1-click browser WebSerial flashing) to a live `/apps/<slug>` URL. Returns `app_url`, the absolute public link — hand it to the user.',
     'calculator': 'Evaluate a mathematical electronics expression (Ohm’s law, RC constants, voltage dividers).',
-    'list_prototype_templates': 'List available physical-prototype templates (generic, RC car, robot arm, etc.) for physics simulation planning.',
-    'export_prototype_manifest': 'Export a sim-agnostic physical prototype manifest from a WireUp project (components, wires, signals, firmware hash, test intents).',
-    'list_physical_prototypes': 'List physical prototypes owned by the current user, optionally filtered by project_id.',
-    'create_physical_prototype': 'Create a physical prototype from a WireUp project and template. Returns manifest, mappings, scene, and adapter config.',
-    'read_physical_prototype': 'Read a physical prototype including manifest, signal mappings, scene config, adapter config, and metadata.',
-    'update_physical_prototype': 'Update a physical prototype name/template/status/mappings/scene/adapter/metadata/test intents.',
-    'refresh_prototype_manifest': 'Rebuild a physical prototype manifest from the latest WireUp project revision.',
-    'suggest_prototype_mappings': 'Suggest signal-to-physical-target mappings for a prototype based on its template and inferred signals.',
-    'delete_physical_prototype': 'Delete a physical prototype and its run history.',
-    'run_physical_prototype': 'Run a physical prototype scenario. Mock adapter executes locally; external adapters return a bridge contract with expected callback for Velxio/Webots/Gazebo/custom runtimes.',
-    'complete_prototype_run': 'Report completion for an externally executed prototype run (bridge callback).',
-    'list_prototype_runs': 'List run history for a physical prototype.',
+    'physics_reference': 'START HERE for anything that moves (robot arms, grippers, balancing robots, cars, turrets): how to write the MuJoCo physics world, link parts to it, set goals, plus the datasheet tables (servo/motor torque, speed, stall current, mass, price) the simulator uses.',
+    'set_physics_world': 'Save the project physics world: MuJoCo MJCF plus links (servo→joint, motor→joint, sensor→site), goals, disturbances and payloads. Validates it, compiles it in the 3D bench and returns MuJoCo errors, start-pose overlaps, wiring issues (unpowered servos, missing common ground, motors on GPIOs, supplies too weak) and a mass/inertia summary.',
+    'read_physics_world': 'Read the saved physics world (MJCF, links, goals) and the last run_physics summary.',
+    'check_physics_design': 'Static engineering check before running: sweeps every actuated joint through its range for the worst-case gravity torque (with payloads) against each actuator at its real supply voltage, checks every rail against its worst-case stall current, and for free-standing robots the torque needed to catch a 10° lean. Returns pass/warn/fail items with recommendations.',
+    'run_physics': 'Run the compiled firmware against the electronics and the physics world for duration_s simulated seconds, in lockstep. Returns goal results, events (stall, brown-out, polyfuse trip, driver shutdown, skipped steps, joint limits), per-actuator peak torque/current/tracking error, rail minimum voltages and a telemetry series. Compile first.',
+    'read_physics': 'Read the live 3D bench: actuator angles/targets/torques/currents, sensor values, rail voltages, goals so far, plus the last run summary.',
+    'push_physics_body': 'Push a body in the running world with a force for a short time (disturbance test, e.g. shove a balancing robot).',
 }
 TOOL_NAMES: tuple[str, ...] = tuple(_SCHEMAS.keys())
 
@@ -574,6 +585,7 @@ _MUTATIONS = frozenset({
 })
 _READ_FIRST = _MUTATIONS | frozenset({'compile_firmware'})
 _OBSERVATIONS = frozenset({'read_serial', 'probe_pin', 'read_instruments', 'verify_behavior'})
+_PHYSICS_TOOLS = frozenset({'set_physics_world', 'read_physics_world', 'check_physics_design', 'run_physics', 'read_physics', 'push_physics_body'})
 
 
 def _inline_schema(model: type[BaseModel]) -> dict[str, Any]:
@@ -1160,11 +1172,32 @@ class MCPToolRuntime:
             'note': 'The open canvas picks up this revision automatically; the circuit and code are animated together in the Studio.',
         }
 
+    async def _physics(self, name: str, args: dict[str, Any]) -> Any:
+        if not self.project_id:
+            raise ValueError('Select or create a project before using physics tools.')
+        if name == 'set_physics_world':
+            if not self.project_read:
+                raise ValueError('Call read_project first so the links use the components that are on the canvas.')
+            if self.project_revision is not None:
+                args = {**args, 'expected_revision': args.get('expected_revision', self.project_revision)}
+        result = await self.service.command(self.project_id, name, args, runtime_token=self.runtime_token)
+        if name == 'set_physics_world' and isinstance(result, dict) and isinstance(result.get('revision'), int):
+            self.project_revision = result['revision']
+            await self._persist()
+        self.successful_tools[name] = self.successful_tools.get(name, 0) + 1
+        return _public(result)
+
     async def execute(self, name: str, args: dict[str, Any]) -> Any:
         # Bind the project open in the UI before any tool runs. Without this the
         # runtime starts unbound and every "add a board" turned into a brand new
         # project the canvas never followed.
         await self.adopt_session_project()
+        if name == 'physics_reference':
+            from backend.wireup.physics.service import reference as physics_reference
+            return physics_reference()
+        if name in _PHYSICS_TOOLS:
+            return await self._physics(name, args)
+
         if name == 'calculator' and not self.project_id:
             from backend.wireup.hardware.hardware import calculator
             return calculator(args['expression'])

@@ -9,6 +9,8 @@ import { RuntimeDiagnostics, installDiagnosticsHook } from './diagnostics'
 import { VelxioParts } from './velxioParts'
 import type { PeripheralState, PicoPeripheralSimulator } from './velxioParts'
 import type { HardwareArtifact, HardwareProject, WireEndpoint } from '../lib/hardware'
+import type { CoSimulation, CoSimReport, McuPort } from '../physics/cosim'
+import type { PhysicsWorld } from '../physics/world'
 
 export type DigitalSample = { pin: string; level: boolean; time_ms: number; cycles: number }
 export type RuntimeChannel = { pin: string; level: boolean | null; drive: string }
@@ -220,6 +222,18 @@ export class HardwareRuntime {
   private diagnostics = new RuntimeDiagnostics()
   private diagnosticsSentAt = 0
   private visibilityHandler: (() => void) | null = null
+  // ── 3D physics co-simulation ──
+  private edgeListeners = new Set<(pin: number, level: boolean, timeMs: number) => void>()
+  private physics: CoSimulation | null = null
+  private physicsKey = ''
+  private physicsError: { message: string; problems: string[] } | null = null
+  private physicsLoading: Promise<void> | null = null
+  private physicsFrame: number | null = null
+  private physicsPowerCycle = false
+  private physicsListeners = new Set<() => void>()
+  /** Free-running physics when no firmware runs (motors limp), for inspecting a world. */
+  private physicsFreeRun = false
+  private physicsLastFrame = 0
 
   constructor(onResults: (results: RuntimeResults) => void) { this.onResults = onResults }
 
@@ -244,6 +258,7 @@ export class HardwareRuntime {
     this.reconnectAttempts = 0
     this.clearReconnect()
     this.diagnostics.info('connect', `board=${project.board} revision=${project.revision}`)
+    if (this.physicsKeyOf(project) !== this.physicsKey) void this.loadPhysics().catch(() => undefined)
     installDiagnosticsHook(() => this.diagnosticsSnapshot())
     if (!this.visibilityHandler) {
       this.visibilityHandler = () => {
@@ -387,6 +402,7 @@ export class HardwareRuntime {
       if (message.name === 'stop_simulation' && this.simulator instanceof EspEmulator) this.stop()
       this.queue = this.queue.then(async () => {
         if (this.disposed) return
+        let physicsResult: Record<string, unknown> | null = null
         try {
           if (message.name === 'run_simulation') {
             if (!message.args?.project || !message.args.artifact) throw new Error('Runtime command is missing its canonical project or compiled program.')
@@ -410,10 +426,12 @@ export class HardwareRuntime {
             if (typeof message.args?.data !== 'string') throw new Error('send_serial requires a string data payload.')
             const payload = message.args.append_newline === false ? message.args.data : `${message.args.data}\n`
             this.sendSerial(payload)
+          } else if (message.name.startsWith('physics_')) {
+            physicsResult = await this.physicsCommand(message.name, (message.args ?? {}) as Record<string, unknown>)
           } else if (message.name !== 'read_simulation_results') {
             throw new Error(`Unsupported runtime command: ${message.name}`)
           }
-          const result = this.results(message.args?.pin, message.args?.sample_limit)
+          const result = physicsResult ?? this.results(message.args?.pin, message.args?.sample_limit)
           this.publish()
           if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ack', id: message.id, ok: true, result }))
         } catch (error) {
@@ -584,6 +602,7 @@ export class HardwareRuntime {
     // run replaces it (run() stops the previous simulator first), so there is nothing to
     // guard here. Peripheral properties are still applied live.
     this.project = project
+    if (this.physicsKeyOf(project) !== this.physicsKey) void this.loadPhysics().catch(() => undefined)
     for (const part of project.components) {
       const old = previous?.components.find(component => component.id === part.id)
       if (!old || JSON.stringify(old.properties) !== JSON.stringify(part.properties)) this.updateComponentProperties(part.id, part.properties)
@@ -845,6 +864,7 @@ export class HardwareRuntime {
     const capture = (pin: number, level: boolean, timeMs: number) => {
       previousEdge?.(pin, level, timeMs)
       if (this.simulator !== simulator || this.disposed) return
+      if (this.edgeListeners.size) for (const listener of this.edgeListeners) listener(pin, level, timeMs)
       const name = channelName(project.board, pin)
       if (!name || !Number.isFinite(timeMs) || timeMs < 0) return
       const sample = { pin: name, level, time_ms: timeMs, cycles: Math.round(timeMs * simulator.getClockHz() / 1000) }
@@ -895,6 +915,7 @@ export class HardwareRuntime {
       this.wallTimeGapMs = 0
       this.lastProgressVerdict = 'running'
       this.diagnostics.info('run-started', `cycles=${simulator.getCurrentCycles()}`)
+      this.attachPhysicsTo(simulator)
       this.publish()
     } catch (error) {
       this.diagnostics.error('run-failed', error instanceof Error ? `${error.name}: ${error.message}` : error)
@@ -1140,5 +1161,198 @@ export class HardwareRuntime {
     this.closeSocket()
     this.elements.clear()
     this.listeners.clear()
+    if (this.physicsFrame !== null) cancelAnimationFrame(this.physicsFrame)
+    this.physicsFrame = null
+    this.physics?.dispose()
+    this.physics = null
+    this.physicsListeners.clear()
+    this.edgeListeners.clear()
   }
+
+  // ── 3D physics co-simulation ──────────────────────────────────────────────
+
+  private physicsKeyOf(project: HardwareProject | null) {
+    const world = project?.physics
+    if (!world?.world_xml) return ''
+    // The world and the wiring both shape the co-simulation.
+    return JSON.stringify([world, project!.board, project!.wires, project!.components.map(c => [c.id, c.type, c.properties])])
+  }
+
+  getPhysics() { return this.physics }
+  setPhysicsFreeRun(value: boolean) { this.physicsFreeRun = value; this.physicsLastFrame = 0 }
+  getPhysicsError() { return this.physicsError }
+
+  onPhysics(listener: () => void) {
+    this.physicsListeners.add(listener)
+    return () => { this.physicsListeners.delete(listener) }
+  }
+
+  private notifyPhysics() { for (const listener of this.physicsListeners) listener() }
+
+  /** Build (or rebuild) the co-simulation from the project's physics world. */
+  async loadPhysics(world?: PhysicsWorld | null) {
+    const project = this.project
+    if (!project) throw new Error('Open a project before loading a physics world.')
+    const spec = world === undefined ? project.physics ?? null : world
+    const key = this.physicsKeyOf(spec ? { ...project, physics: spec } : null)
+    if (key === this.physicsKey && world === undefined) {
+      if (this.physicsLoading) { await this.physicsLoading; return }
+      if (this.physics || this.physicsError || !key) return
+    }
+    this.physicsKey = key
+    const run = (async () => {
+      this.physics?.dispose()
+      this.physics = null
+      this.physicsError = null
+      if (!spec?.world_xml) { this.notifyPhysics(); return }
+      try {
+        const [{ loadMujoco }, { CoSimulation }] = await Promise.all([import('../physics/mujoco'), import('../physics/cosim')])
+        const mj = await loadMujoco()
+        if (this.physicsKey !== key || this.disposed) return
+        const board = project.board
+        const sim = new CoSimulation(mj, project, spec, name => boardPin(board, name))
+        if (this.physicsKey !== key || this.disposed) { sim.dispose(); return }
+        this.physics = sim
+        sim.attach(this.physicsPort())
+        if (this.simulator?.isRunning()) this.attachPhysicsTo(this.simulator)
+        this.ensurePhysicsLoop()
+      } catch (error) {
+        const problems = (error as { problems?: string[] }).problems
+        this.physicsError = { message: error instanceof Error ? error.message : String(error), problems: Array.isArray(problems) ? problems : [] }
+        this.diagnostics.warn('physics-load', this.physicsError.message)
+      }
+      this.notifyPhysics()
+    })()
+    this.physicsLoading = run
+    try { await run } finally { if (this.physicsLoading === run) this.physicsLoading = null }
+  }
+
+  private physicsPort(): McuPort {
+    return {
+      timeS: () => {
+        const simulator = this.simulator
+        if (!simulator) return 0
+        const cycles = simulator.getCurrentCycles()
+        return cycles >= 0 ? cycles / simulator.getClockHz() : 0
+      },
+      running: () => Boolean(this.simulator?.isRunning()),
+      digital: pin => this.simulator?.pinManager.peekPinState(pin) ?? null,
+      pwmDuty: pin => {
+        const manager = this.simulator?.pinManager as unknown as { getPwmValue?: (pin: number) => number } | undefined
+        const value = manager?.getPwmValue?.(pin)
+        return typeof value === 'number' && Number.isFinite(value) ? value : null
+      },
+      onEdge: listener => { this.edgeListeners.add(listener); return () => { this.edgeListeners.delete(listener) } },
+      // Sensors update every 5 ms of guest time: write the part directly, without a React publish.
+      sensor: (id, values) => {
+        if (this.peripheralParts) this.peripheralParts.dispatchLiveValues(id, values, this.elements.get(id))
+        else { const element = this.elements.get(id); if (element) Object.assign(element, values) }
+      },
+      button: (id, pressed) => this.dispatchElementEvent(id, pressed ? 'button-press' : 'button-release', { pressed }),
+      powerCycle: () => {
+        this.physicsPowerCycle = true
+        setTimeout(() => { void this.reset().catch(error => this.diagnostics.warn('physics-power-cycle', error instanceof Error ? error.message : String(error))) }, 0)
+      },
+    }
+  }
+
+  /** Step physics inside the emulator's own loop, every millisecond of guest time. */
+  private attachPhysicsTo(simulator: Simulator) {
+    // A run can bring a project whose world changed since it was loaded: rebuild, then attach.
+    if (this.physicsKeyOf(this.project) !== this.physicsKey) { void this.loadPhysics().catch(() => undefined); return }
+    const physics = this.physics
+    if (!physics) return
+    if (this.physicsPowerCycle) this.physicsPowerCycle = false
+    else physics.restartWithMcu()
+    const slicing = simulator as unknown as { onTimeSlice?: (() => void) | null }
+    if ('onTimeSlice' in slicing) {
+      slicing.onTimeSlice = () => { if (this.simulator === simulator && this.physics === physics) physics.sync() }
+      this.cleanups.push(() => { if (slicing.onTimeSlice) slicing.onTimeSlice = null })
+    }
+    this.ensurePhysicsLoop()
+  }
+
+  private ensurePhysicsLoop() {
+    if (this.physicsFrame !== null || typeof requestAnimationFrame !== 'function') return
+    const frame = (now: number) => {
+      this.physicsFrame = null
+      if (this.disposed || !this.physics) return
+      const physics = this.physics
+      const dt = this.physicsLastFrame ? Math.min(0.05, (now - this.physicsLastFrame) / 1000) : 0
+      this.physicsLastFrame = now
+      try {
+        if (this.simulator?.isRunning()) physics.sync()
+        else if (this.physicsFreeRun) physics.advance(dt)
+      } catch (error) {
+        this.diagnostics.error('physics-step', error instanceof Error ? error.message : String(error))
+      }
+      this.notifyPhysics()
+      this.physicsFrame = requestAnimationFrame(frame)
+    }
+    this.physicsFrame = requestAnimationFrame(frame)
+  }
+
+  /** Reset the world to its starting pose without restarting the firmware. */
+  resetPhysics() { this.physics?.restartWithMcu(); this.notifyPhysics() }
+
+  private async physicsCommand(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (name === 'physics_load') {
+      // The server just saved this world; the 2 s project poll has not caught up yet.
+      if (args.world && this.project) this.project = { ...this.project, physics: args.world as PhysicsWorld }
+      await this.loadPhysics()
+      return this.physicsStatus()
+    }
+    if (this.physicsLoading) await this.physicsLoading
+    if (!this.physics && this.project?.physics?.world_xml) await this.loadPhysics()
+    const physics = this.physics
+    if (!physics) {
+      if (this.physicsError) throw new Error(`The physics world does not compile: ${this.physicsError.message} ${this.physicsError.problems.join(' ')}`.trim())
+      throw new Error('This project has no physics world yet. Call set_physics_world first.')
+    }
+    if (name === 'physics_check') return physics.designCheck() as unknown as Record<string, unknown>
+    if (name === 'physics_read') {
+      return { ...this.physicsStatus(), live: { time_s: physics.time, actuators: physics.liveActuators(), sensors: physics.liveSensors(), rails: physics.power.summary() }, report: compactReport(physics.report()) }
+    }
+    if (name === 'physics_push') {
+      const force = args.force_n as [number, number, number]
+      physics.push(String(args.body), force, typeof args.duration_s === 'number' ? args.duration_s : 0.1)
+      return { ok: true, time_s: physics.time }
+    }
+    if (name === 'physics_run') {
+      const duration = Math.min(Math.max(Number(args.duration_s ?? 5), 0.1), 60)
+      // The server sends the canonical project and the compiled firmware, exactly as run_simulation does.
+      const current = this.project
+      const sent = args.project as HardwareProject | undefined
+      const project = sent && current ? { ...sent, runtime_token: current.runtime_token } : current
+      const artifact = (args.artifact as RuntimeArtifact | undefined) ?? this.artifact
+      if (!artifact || !project) throw new Error('Compile the firmware before a physics run.')
+      if (sent) this.onProject?.(project)
+      this.project = project
+      this.physicsPowerCycle = false
+      await this.loadPhysics()
+      await this.run(project, artifact)
+      const started = performance.now()
+      const sim = this.physics
+      if (!sim) throw new Error('The physics world was unloaded during the run.')
+      while (sim.time < duration) {
+        await new Promise(resolve => setTimeout(resolve, 50))
+        if (this.disposed || this.physics !== sim) throw new Error('The physics run was interrupted.')
+        if (!this.simulator?.isRunning()) throw new Error(`The firmware stopped after ${sim.time.toFixed(2)}s of physics: ${this.stopReason ?? 'the emulator halted'}.`)
+        if (performance.now() - started > duration * 4000 + 15000) throw new Error(`The run is too slow: only ${sim.time.toFixed(2)}s of ${duration}s simulated. Keep the WireUp window visible.`)
+      }
+      return compactReport(sim.report()) as unknown as Record<string, unknown>
+    }
+    throw new Error(`Unsupported physics command: ${name}`)
+  }
+
+  private physicsStatus() {
+    const physics = this.physics
+    if (!physics) return { loaded: false, error: this.physicsError }
+    return { loaded: true, summary: physics.world.summary, warnings: physics.warnings, wiring_issues: physics.wiringIssues, rails: physics.power.summary() }
+  }
+}
+
+/** Keep socket payloads small: a decimated time series is enough for an agent. */
+function compactReport(report: CoSimReport) {
+  return { ...report, telemetry: report.telemetry.filter((_, i) => i % 2 === 0) }
 }

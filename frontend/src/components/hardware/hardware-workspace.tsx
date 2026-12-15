@@ -25,6 +25,7 @@ import { EspNetworkDialog } from '../ui/esp-network-dialog'
 import { FirmwareConfigDialog } from '../ui/firmware-config-dialog'
 import { SensorControlPanel } from './sensor-control-panel'
 import { SerialPlotter } from './serial-plotter'
+import { PhysicsView } from './physics-view'
 import { SimpleTerminal } from './simple-terminal'
 import { AgentDock } from './agent-dock'
 import { ProjectToolsDialog, type ProjectToolsTab } from './project-tools-dialog'
@@ -1611,7 +1612,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
             </div>
           </div>
           <section className="hw-schematic-panel" hidden={activeView !== 'schematic'} aria-label="Schematic view">{schematicSlot ?? <div className="hw-schematic-empty"><CircuitBoard size={30} /><h2>Schematic view</h2><p>The schematic renderer is supplied by the host application. Your canonical circuit and connections are unchanged.</p></div>}</section>
-          <section className="hw-bench3d-panel" hidden={activeView !== 'bench3d'} aria-label="3D bench view">{activeView === 'bench3d' && (bench3dSlot ?? <div className="hw-schematic-empty"><Box size={30} /><h2>3D bench</h2><p>The 3D renderer is supplied by the host application. Your canonical circuit and connections are unchanged.</p></div>)}</section>
+          <section className="hw-bench3d-panel" hidden={activeView !== 'bench3d'} aria-label="3D bench view">{activeView === 'bench3d' && (bench3dSlot ?? <PhysicsView runtime={runtime} project={project} running={Boolean(results?.running)} />)}</section>
             {activeInputPart && activeView !== 'schematic' && (
               <SensorControlPanel
                 key={`${activeInputPart.id}:${inputResetNonce}`}

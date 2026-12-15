@@ -275,7 +275,7 @@ def public(project):
 
 # The fields _save_to_db writes into the Postgres row. Persistence is decided by
 # comparing exactly these, so "unchanged" means "the row would be identical".
-PERSISTED_FIELDS = ('components', 'wires', 'firmware', 'libraries', 'software', 'history', '_undo', 'compiler', '_artifacts')
+PERSISTED_FIELDS = ('components', 'wires', 'firmware', 'libraries', 'software', 'history', '_undo', 'compiler', '_artifacts', 'physics')
 
 
 def persisted_state(project):
@@ -1135,7 +1135,8 @@ class RuntimeBridge:
                 error = str(message.get('error', 'Browser runtime rejected the command.'))[:2000]
                 future.set_exception(HTTPException(502, error))
 
-    async def command(self, project_id, name, args):
+    async def command(self, project_id, name, args, timeout=None):
+        timeout = self.timeout if timeout is None else timeout
         if len(self.pending.get(project_id, {})) >= 32:
             fail(429, 'Too many pending browser runtime commands.')
         websocket = self.sessions.get(project_id)
@@ -1152,10 +1153,10 @@ class RuntimeBridge:
             await asyncio.wait_for(websocket.send_json({'type': 'command', 'id': correlation, 'name': name,
                                                         'args': args, 'project_id': project_id}), self.timeout)
             logger.info('relayed %s to the browser runtime for %s', name, project_id)
-            result = await asyncio.wait_for(future, self.timeout)
+            result = await asyncio.wait_for(future, timeout)
             return {'status': 'acknowledged', 'command': name, 'id': correlation, 'result': result}
         except TimeoutError:
-            logger.warning('browser runtime did not acknowledge %s for %s within %ss', name, project_id, self.timeout)
+            logger.warning('browser runtime did not acknowledge %s for %s within %ss', name, project_id, timeout)
             fail(504, 'Browser runtime acknowledgement timed out.')
         except (WebSocketDisconnect, RuntimeError, OSError) as error:
             logger.warning('browser runtime relay for %s failed for %s: %s', name, project_id, error)
@@ -2007,6 +2008,11 @@ class HardwareService:
             fail(400, 'Command args must contain finite JSON values.')
         if len(encoded) > 200000:
             fail(400, 'Command arguments are too large.')
+        from backend.wireup.physics.service import PHYSICS_COMMANDS
+        if name in PHYSICS_COMMANDS:
+            from backend.wireup.physics.service import handle as physics_handle
+            self.get_project(project_id)
+            return await physics_handle(self, project_id, name, args, runtime_token)
         if name not in TOOLS and name not in (
             'undo', 'add_components', 'wire_circuit', 'validate_circuit', 'set_libraries',
             'set_component_input', 'send_serial', 'run_testbench',
@@ -2304,6 +2310,7 @@ class HardwareService:
                     '_undo': project.get('_undo', []),
                     'compiler': project.get('compiler'),
                     '_artifacts': project.get('_artifacts', {}),
+                    'physics': project.get('physics'),
                 }
                 
                 result = await db.execute(select(DBProject).where(DBProject.id == project['id']))

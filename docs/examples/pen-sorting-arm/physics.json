@@ -1,0 +1,74 @@
+{
+  "links": [
+    {
+      "component": "servo_base",
+      "joint": "base_yaw",
+      "model": "mg996r",
+      "zero_deg": 90,
+      "direction": 1
+    },
+    {
+      "component": "servo_shoulder",
+      "joint": "shoulder",
+      "model": "mg996r",
+      "zero_deg": 0,
+      "direction": 1
+    },
+    {
+      "component": "servo_elbow",
+      "joint": "elbow",
+      "model": "mg996r",
+      "zero_deg": 180,
+      "direction": 1
+    },
+    {
+      "component": "servo_wrist",
+      "joint": "wrist",
+      "model": "mg90s",
+      "zero_deg": 90,
+      "direction": 1
+    },
+    {
+      "component": "servo_grip",
+      "joint": "finger_l",
+      "model": "sg90",
+      "zero_deg": 0,
+      "direction": 1,
+      "horn_radius_m": 0.01
+    }
+  ],
+  "goals": [
+    {
+      "type": "contact",
+      "body_a": "finger_l",
+      "body_b": "pen",
+      "by_s": 3
+    },
+    {
+      "type": "body_lifted",
+      "body": "pen",
+      "min_z_m": 0.13,
+      "by_s": 5
+    },
+    {
+      "type": "body_in_site",
+      "body": "pen",
+      "site": "stand_inside",
+      "hold_s": 0.5
+    },
+    {
+      "type": "no_event",
+      "event": "brownout"
+    },
+    {
+      "type": "no_event",
+      "event": "fuse_trip"
+    }
+  ],
+  "payloads": [
+    {
+      "body": "gripper",
+      "mass_kg": 0.01
+    }
+  ]
+}
