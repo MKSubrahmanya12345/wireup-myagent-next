@@ -119,8 +119,9 @@ a disabled account stops working while a hosted outage never locks anyone out.
 ## Desktop release status
 
 **Current checked-in release automation is not an all-OS release.** The
-Windows and Linux workflows build x64 artifacts. The generic Electron Builder
-config mentions more targets, but macOS and ARM64 do not have complete supported
+Windows and Linux workflows build x64 artifacts, and the macOS workflow builds
+arm64/x64 DMG installers. The generic Electron Builder
+config mentions more targets, but ARM64 Linux/Windows do not have complete supported
 release pipelines. No installer build or live release was verified during the
 source review.
 
@@ -134,18 +135,17 @@ source review.
 ### Release tags and updates
 
 The canonical cross-platform path is to push one version tag (for example,
-`v0.1.27`); both Windows and Linux workflows are triggered from that tag and
-attach assets to that tag as **not latest**. After both OS workflows finish,
+`v0.1.27`); the Windows, Linux, and macOS workflows are triggered from that tag and
+attach assets to that tag as **not latest**. After the required OS workflows finish,
 run **Finalize desktop release** with the same tag; it checks for the required
-Windows and Linux assets, verifies their uploaded SHA-256 lists, and only then
+Windows and Linux assets (and verifies macOS assets when present), verifies their uploaded SHA-256 lists, and only then
 marks the release latest. A manual dispatch
 builds without publishing unless the operator supplies the same canonical
-`release_tag` input to both workflows. Both workflows validate that the tag
+`release_tag` input to the workflows. Workflows validate that the tag
 matches the app and installer package versions.
 
-The Windows and Linux workflows publish their platform update bundle and
-manifest. The updater recognizes a Darwin manifest name, but no checked-in Mac
-workflow publishes it. Do not claim macOS in-app updates are available.
+The Windows, Linux, and macOS workflows publish their platform update bundle and
+manifest (`update-manifest-darwin.json` / `wireup-update-darwin.tar.gz` for macOS). Mac updates are unsigned unless Apple signing/notarization secrets are configured.
 
 Before calling these production installers, the team still needs clean-OS
 install/launch/update/rollback tests and the Windows signing secrets configured
