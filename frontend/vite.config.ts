@@ -104,7 +104,7 @@ function serveEspWifiBridge(): Plugin {
   const socketPath = '/esp-wifi-bridge'
   const maxFrame = 9216
   const script = path.resolve(repoRoot, 'frontend', 'scripts', 'esp-wifi-bridge-user.py')
-  const python = process.env.PYTHON || 'python3'
+  const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
   const unshare = process.env.ESP_WIFI_BRIDGE_UNSHARE || 'unshare'
   const slirpBinary = process.env.ESP_WIFI_BRIDGE_SLIRP || 'slirp4netns'
 
@@ -112,6 +112,7 @@ function serveEspWifiBridge(): Plugin {
     child: ChildProcess
     slirp: ChildProcess | null
     clients: Set<WebSocket>
+    mode: 'linux-tap' | 'userspace'
   }
   let local: LocalBridge | null = null
   let starting: Promise<boolean> | null = null
@@ -146,7 +147,7 @@ function serveEspWifiBridge(): Plugin {
     return null
   }
 
-  const bridgeStatus = (online: boolean, mode: 'unprivileged' | 'daemon' | 'none', message: string) => ({
+  const bridgeStatus = (online: boolean, mode: string, message: string) => ({
     relay: online ? 'online' : 'offline', mode, message, host, port, tap,
   })
 
@@ -154,18 +155,19 @@ function serveEspWifiBridge(): Plugin {
     const value = local
     local = null
     if (!value) return
-    value.child.kill('SIGTERM')
-    value.slirp?.kill('SIGTERM')
+    try { value.child.kill('SIGTERM') } catch {}
+    try { value.slirp?.kill('SIGTERM') } catch {}
     for (const client of value.clients) {
       if (client.readyState === WebSocket.OPEN) client.close(1001, 'Local Wi-Fi bridge stopped.')
     }
   }
 
-  /** Start an unprivileged TAP + slirp4netns NAT bridge with no sudo prompt. */
+  /** Start ESP Wi-Fi bridge. Linux uses unprivileged TAP+slirp4netns NAT; Windows/macOS uses userspace NAT. */
   const startLocalBridge = (): Promise<boolean> => {
     if (local) return Promise.resolve(true)
     if (starting) return starting
     lastError = ''
+    const useLinuxTap = process.platform === 'linux'
     starting = new Promise<boolean>((resolve) => {
       const env = {
         ...process.env,
@@ -174,12 +176,11 @@ function serveEspWifiBridge(): Plugin {
         ESP_WIFI_BRIDGE_GATEWAY: process.env.ESP_WIFI_BRIDGE_GATEWAY || '10.13.37.2',
         ESP_WIFI_BRIDGE_DNS: process.env.ESP_WIFI_BRIDGE_DNS || '10.13.37.3',
         ESP_WIFI_BRIDGE_GUEST: process.env.ESP_WIFI_BRIDGE_GUEST || '10.13.37.15',
+        ESP_WIFI_BRIDGE_MODE: useLinuxTap ? 'linux' : 'userspace',
       }
-      const child = spawn(
-        unshare,
-        ['--user', '--map-root-user', '--net', python, '-u', script],
-        { stdio: ['pipe', 'pipe', 'pipe'], env },
-      )
+      const child = useLinuxTap
+        ? spawn(unshare, ['--user', '--map-root-user', '--net', python, '-u', script], { stdio: ['pipe', 'pipe', 'pipe'], env })
+        : spawn(python, ['-u', script], { stdio: ['pipe', 'pipe', 'pipe'], env })
       let stderr = ''
       let inbound = Buffer.alloc(0)
       let settled = false
@@ -191,27 +192,27 @@ function serveEspWifiBridge(): Plugin {
         clearTimeout(timer)
         if (!ok) {
           lastError = error || 'The local Wi-Fi bridge could not start.'
-          child.kill('SIGTERM')
-          slirp?.kill('SIGTERM')
+          try { child.kill('SIGTERM') } catch {}
+          try { slirp?.kill('SIGTERM') } catch {}
           starting = null
           resolve(false)
           return
         }
-        local = { child, slirp, clients: new Set() }
+        local = { child, slirp, clients: new Set(), mode: useLinuxTap ? 'linux-tap' : 'userspace' }
         child.once('exit', () => { if (local?.child === child) stopLocalBridge() })
         slirp?.once('exit', () => { if (local?.child === child) stopLocalBridge() })
         starting = null
         resolve(true)
       }
 
-      const timer = setTimeout(() => finish(false, `Timed out waiting for ${tap}. ${stderr.slice(-300)}`), 12_000)
+      const timer = setTimeout(() => finish(false, `Timed out waiting for bridge. ${stderr.slice(-300)}`), 12_000)
       child.stderr?.on('data', (chunk: Buffer) => {
         stderr += chunk.toString()
         if (stderr.includes('BRIDGE_READY')) finish(true)
-        else if (stderr.includes('BRIDGE_ERROR')) finish(false, stderr.split('\n').find(line => line.includes('BRIDGE_ERROR')))
+        else if (stderr.includes('BRIDGE_ERROR')) finish(false, stderr.split('\n').find((line: string) => line.includes('BRIDGE_ERROR')))
       })
-      child.on('error', error => finish(false, error.message))
-      child.on('exit', code => { if (!settled) finish(false, `Bridge worker exited (${code}). ${stderr.slice(-300)}`) })
+      child.on('error', (error: Error) => finish(false, error.message))
+      child.on('exit', (code: number | null) => { if (!settled) finish(false, `Bridge worker exited (${code}). ${stderr.slice(-300)}`) })
       child.stdout?.on('data', (chunk: Buffer) => {
         inbound = Buffer.concat([inbound, chunk])
         while (inbound.length >= 4) {
@@ -227,42 +228,58 @@ function serveEspWifiBridge(): Plugin {
       })
 
       if (!child.pid) {
-        finish(false, 'Could not start the unprivileged bridge worker.')
+        finish(false, 'Could not start the ESP Wi-Fi bridge worker.')
         return
       }
-      slirp = spawn(slirpBinary, ['--configure', `--cidr=${cidr}`, '--mtu=1500', String(child.pid), tap], {
-        stdio: ['ignore', 'ignore', 'pipe'],
-      })
-      slirp.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
-      slirp.on('error', error => finish(false, `slirp4netns failed: ${error.message}`))
-      slirp.on('exit', (code, signalName) => {
-        if (!settled && signalName !== 'SIGTERM') finish(false, `slirp4netns exited (${code ?? signalName}). ${stderr.slice(-300)}`)
-      })
+
+      if (useLinuxTap) {
+        slirp = spawn(slirpBinary, ['--configure', `--cidr=${cidr}`, '--mtu=1500', String(child.pid), tap], { stdio: ['ignore', 'ignore', 'pipe'] })
+        slirp.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+        slirp.on('error', (error: Error) => finish(false, `slirp4netns failed: ${error.message}`))
+        slirp.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+          if (!settled && signal !== 'SIGTERM') finish(false, `slirp4netns exited (${code ?? signal}). ${stderr.slice(-300)}`)
+        })
+      }
     })
     return starting
   }
 
   return {
     name: 'serve-esp-wifi-bridge',
+    apply: 'serve',
     configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const url = (req.url || '').split('?')[0]
+      server.httpServer?.once('close', stopLocalBridge)
+      server.middlewares.use((req: any, res: any, next: any) => {
+        const url = req.url ?? ''
         if (url === statusPath) {
-          if (local) return sendJson(res, bridgeStatus(true, 'unprivileged', `Guest Ethernet is attached to ${tap} with slirp4netns NAT.`))
-          void probeRelay().then((online) => sendJson(res, bridgeStatus(online, online ? 'daemon' : 'none', online
+          if (local) {
+            const msg = local.mode === 'linux-tap'
+              ? `Guest Ethernet is attached to ${tap} with slirp4netns NAT.`
+              : 'Guest Ethernet is bridged with a userspace network stack (real host socket NAT).'
+            return sendJson(res, bridgeStatus(true, local.mode, msg))
+          }
+          void probeRelay().then(online => sendJson(res, bridgeStatus(online, online ? 'daemon' : 'none', online
             ? 'The privileged bridge daemon is online.'
-            : (lastError || 'WireUp can start an unprivileged TAP/NAT bridge automatically.'))))
+            : (lastError || (process.platform === 'linux'
+              ? 'WireUp can start an unprivileged TAP/NAT bridge automatically.'
+              : 'WireUp can start a userspace Wi-Fi network bridge automatically.')))))
           return
         }
         if (url === startPath) {
           if (req.method !== 'POST') {
             res.statusCode = 405
+            res.setHeader('Allow', 'POST')
             res.end('Unsupported method.')
             return
           }
           void startLocalBridge().then((ok) => {
-            if (ok) return sendJson(res, bridgeStatus(true, 'unprivileged', `WireUp attached guest Ethernet to ${tap} with slirp4netns NAT.`))
-            void probeRelay().then((online) => sendJson(res, bridgeStatus(online, online ? 'daemon' : 'none', online
+            if (ok) {
+              const msg = process.platform === 'linux'
+                ? `WireUp attached guest Ethernet to ${tap} with slirp4netns NAT.`
+                : 'WireUp started a userspace Wi-Fi network bridge (real host socket NAT).'
+              return sendJson(res, bridgeStatus(true, process.platform === 'linux' ? 'linux-tap' : 'userspace', msg))
+            }
+            void probeRelay().then(online => sendJson(res, bridgeStatus(online, online ? 'daemon' : 'none', online
               ? 'The privileged bridge daemon is online.'
               : (lastError || 'The local Wi-Fi bridge could not start.'))))
           })
@@ -271,98 +288,77 @@ function serveEspWifiBridge(): Plugin {
         next()
       })
 
-      const httpServer = server.httpServer
-      if (!httpServer) return
       const wss = new WebSocketServer({ noServer: true })
+      server.httpServer?.on('upgrade', (req, socket, head) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        if (url.pathname !== socketPath) return
+        wss.handleUpgrade(req, socket, head, ws => {
+          if (local) {
+            local.clients.add(ws)
+            ws.on('close', () => { if (local) local.clients.delete(ws) })
+            ws.on('error', () => { if (local) local.clients.delete(ws) })
+            ws.on('message', (data: RawData, isBinary: boolean) => {
+              const frame = isBinary ? payloadBuffer(data) : null
+              if (!frame || frame.length < 14 || frame.length > maxFrame || !local) return
+              const packet = Buffer.allocUnsafe(4 + frame.length)
+              packet.writeUInt32BE(frame.length, 0)
+              frame.copy(packet, 4)
+              try { local.child.stdin?.write(packet) } catch {}
+            })
+            return
+          }
 
-      const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-        const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname
-        if (pathname !== socketPath) return
-        wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request))
-      }
-      httpServer.on('upgrade', onUpgrade)
-      httpServer.once('close', () => {
-        httpServer.off('upgrade', onUpgrade)
-        stopLocalBridge()
-        for (const client of wss.clients) client.close(1001, 'Vite server stopped.')
-        wss.close()
-      })
+          const tcp = net.connect(port, host)
+          const pending: Buffer[] = []
+          let inbound = Buffer.alloc(0)
+          let closed = false
 
-      wss.on('connection', (ws: WebSocket) => {
-        if (local) {
-          local.clients.add(ws)
-          ws.on('close', () => { if (local) local.clients.delete(ws) })
-          ws.on('error', () => { if (local) local.clients.delete(ws) })
+          const close = () => {
+            if (closed) return
+            closed = true
+            tcp.destroy()
+            if (ws.readyState === WebSocket.OPEN) ws.close()
+          }
+          ws.on('close', close)
+          ws.on('error', close)
+          tcp.on('error', () => {
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, 'Local Wi-Fi bridge daemon is unavailable.')
+            close()
+          })
+          tcp.on('close', close)
+          tcp.on('connect', () => {
+            for (const packet of pending.splice(0)) tcp.write(packet)
+          })
+          tcp.on('data', (chunk) => {
+            inbound = Buffer.concat([inbound, chunk])
+            while (inbound.length >= 4) {
+              const length = inbound.readUInt32BE(0)
+              if (length < 14 || length > maxFrame) {
+                if (ws.readyState === WebSocket.OPEN) ws.close(1009, 'Invalid Ethernet frame from bridge daemon.')
+                close()
+                return
+              }
+              if (inbound.length < 4 + length) return
+              const frame = inbound.subarray(4, 4 + length)
+              inbound = inbound.subarray(4 + length)
+              if (ws.readyState === WebSocket.OPEN) ws.send(frame)
+            }
+          })
           ws.on('message', (data: RawData, isBinary: boolean) => {
-            const frame = isBinary ? payloadBuffer(data) : null
-            if (!frame || frame.length < 14 || frame.length > maxFrame || !local) return
+            if (!isBinary || closed) return
+            const frame = payloadBuffer(data)
+            if (!frame || frame.length < 14 || frame.length > maxFrame) return
             const packet = Buffer.allocUnsafe(4 + frame.length)
             packet.writeUInt32BE(frame.length, 0)
             frame.copy(packet, 4)
-            local.child.stdin?.write(packet)
+            if (tcp.writable && !pending.length) tcp.write(packet)
+            else pending.push(packet)
           })
-          return
-        }
-
-        const tcp = net.connect(port, host)
-        const pending: Buffer[] = []
-        let inbound = Buffer.alloc(0)
-        let closed = false
-
-        const close = () => {
-          if (closed) return
-          closed = true
-          tcp.destroy()
-          if (ws.readyState === WebSocket.OPEN) ws.close()
-        }
-        ws.on('close', close)
-        ws.on('error', close)
-        tcp.on('error', () => {
-          if (ws.readyState === WebSocket.OPEN) ws.close(1011, 'Local Wi-Fi bridge daemon is unavailable.')
-          close()
-        })
-        tcp.on('close', close)
-        tcp.on('connect', () => {
-          for (const packet of pending.splice(0)) tcp.write(packet)
-        })
-        tcp.on('data', (chunk) => {
-          inbound = Buffer.concat([inbound, chunk])
-          while (inbound.length >= 4) {
-            const length = inbound.readUInt32BE(0)
-            if (length < 14 || length > maxFrame) {
-              if (ws.readyState === WebSocket.OPEN) ws.close(1009, 'Invalid Ethernet frame from bridge daemon.')
-              close()
-              return
-            }
-            if (inbound.length < 4 + length) return
-            const frame = inbound.subarray(4, 4 + length)
-            inbound = inbound.subarray(4 + length)
-            if (ws.readyState === WebSocket.OPEN) ws.send(frame)
-          }
-        })
-        ws.on('message', (data: RawData, isBinary: boolean) => {
-          if (!isBinary || closed) return
-          const frame = payloadBuffer(data)
-          if (!frame || frame.length < 14 || frame.length > maxFrame) return
-          const packet = Buffer.allocUnsafe(4 + frame.length)
-          packet.writeUInt32BE(frame.length, 0)
-          frame.copy(packet, 4)
-          if (tcp.writable && !pending.length) tcp.write(packet)
-          else pending.push(packet)
         })
       })
     },
   }
 }
-
-/**
- * Dev-only bridge from the ESP32 hardware buttons to the local Android
- * appliance. Firmware prints `WUANDROID:<DIRECTION>` on UART; the browser
- * runtime posts it here, and this plugin translates it into ADB input on the
- * already-installed Play Store Snake game. The appliance token is read from
- * its private on-disk secret and is never sent to the browser or stored in a
- * WireUp project.
- */
 function serveAndroidSnakeBridge(): Plugin {
   const applianceUrl = (process.env.ANDROID_APPLIANCE_URL || 'http://127.0.0.1:6090').replace(/\/+$/, '')
   const home = os.homedir()

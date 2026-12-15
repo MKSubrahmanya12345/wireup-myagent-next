@@ -84,7 +84,7 @@ export function EspNetworkDialog({ projectId, board, running, onClose }: { proje
         Relay guest Wi-Fi to the host network
       </label>
       <p>Relay {bridge.relay}; link {bridge.link}. {bridge.message || 'WireUp starts the local bridge automatically for real HTTPS API calls.'}</p>
-      <p>Uses a local TAP with slirp4netns NAT — no sudo prompt and no fabricated API responses; TLS terminates at the real server.</p>
+      <p>Uses a real network bridge (Linux: TAP + slirp4netns NAT; Windows/macOS: userspace network stack) — no fake API responses; TLS terminates at the real server.</p>
     </section>
     <section className="esp-wifi-activity" aria-label="Wi-Fi packet activity">
       <strong>Packet activity</strong>

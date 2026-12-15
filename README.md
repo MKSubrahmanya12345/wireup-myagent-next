@@ -66,25 +66,28 @@ header and are included by Compile. When an Arduino/C++ file is open in the view
 site's **Compile** button saves that exact buffer to the canonical backend firmware before
 compiling, so running the compiled artifact uses the real file you were editing.
 
-## Real ESP Wi-Fi in simulation (Linux only)
+## Real ESP Wi-Fi in simulation
 
 WireUp handles the network setup itself. Press **Run**: the site reads the
 sketch's `WIFI_SSID` / `WIFI_PASSWORD`, applies them to the simulated AP, starts
-a local TAP/NAT bridge, saves and compiles stale firmware, then boots the
+a local network bridge, saves and compiles stale firmware, then boots the
 emulator. No manual daemon command, checkbox, bridge-status check or separate
 Compile step is required.
 
-The automatic bridge uses `unshare --user --map-root-user --net` plus
-`slirp4netns` to attach `tap-wireup` in an unprivileged user/network namespace.
-The guest gets `10.13.37.15` from WireUp's DHCP reply; slirp4netns performs real
-host NAT, DNS and TCP/TLS relay. Vite owns the host-visible WebSocket at
-`/esp-wifi-bridge` (outside the backend `/api` proxy), starts it through
-`/api/esp-wifi-bridge/start`, and reports state through
-`/api/esp-wifi-bridge/status`. No DHCP, DNS or HTTP
-response is fabricated — the guest firmware talks to the real endpoints.
+- **Linux:** uses `unshare --user --map-root-user --net` plus `slirp4netns` to
+  attach `tap-wireup` in an unprivileged user/network namespace (real kernel/NAT
+  path). Requires Python 3, `/dev/net/tun`, `unshare` and `slirp4netns`. No sudo.
+- **Windows/macOS:** uses a built-in userspace network stack (ARP/DHCP/DNS +
+  real host TCP/UDP socket NAT) started by the same bridge worker. No TAP driver
+  or admin install required.
 
-Requirements: Python 3, `/dev/net/tun`, `unshare` and `slirp4netns`. No sudo is
-needed. Override defaults with `ESP_WIFI_BRIDGE_TAP`, `ESP_WIFI_BRIDGE_NET`,
+The guest gets `10.13.37.15` from WireUp's DHCP reply and gets real outbound
+network access. Vite/Electron owns the host-visible WebSocket at
+`/esp-wifi-bridge`, starts it through `/api/esp-wifi-bridge/start`, and reports
+state through `/api/esp-wifi-bridge/status`. No DHCP, DNS or HTTP response is
+fabricated — the guest firmware talks to real endpoints.
+
+Override defaults with `ESP_WIFI_BRIDGE_TAP`, `ESP_WIFI_BRIDGE_NET`,
 `ESP_WIFI_BRIDGE_GATEWAY`, `ESP_WIFI_BRIDGE_DNS` and `ESP_WIFI_BRIDGE_GUEST`.
 The older privileged daemon (`scripts/esp-wifi-bridge.py`, TCP port 8787) is
 still detected automatically if you already run it.

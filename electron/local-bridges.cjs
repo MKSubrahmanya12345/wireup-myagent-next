@@ -67,7 +67,8 @@ function framePacket(frame) {
   return packet
 }
 
-function createEspWifiBridge({ rootDir, log = () => {} }) {
+
+function createEspWifiBridge({ rootDir, log = () => {}, pythonPath } = {}) {
   const host = process.env.ESP_WIFI_BRIDGE_HOST || '127.0.0.1'
   const port = Number(process.env.ESP_WIFI_BRIDGE_PORT || 8787)
   const tap = process.env.ESP_WIFI_BRIDGE_TAP || 'tap-wireup'
@@ -76,7 +77,16 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
   const dns = process.env.ESP_WIFI_BRIDGE_DNS || '10.13.37.3'
   const guest = process.env.ESP_WIFI_BRIDGE_GUEST || '10.13.37.15'
   const script = path.resolve(rootDir, 'frontend', 'scripts', 'esp-wifi-bridge-user.py')
-  const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
+  const pythonCandidates = [
+    pythonPath,
+    process.env.WIREUP_BRIDGE_PYTHON,
+    process.env.PYTHON,
+    process.platform === 'win32' ? path.resolve(rootDir, '..', 'python', 'python.exe') : null,
+    process.platform === 'win32' ? 'python' : 'python3',
+    'python',
+  ].filter(Boolean)
+  const fs = require('fs')
+  const python = pythonCandidates.find((p) => p === 'python' || p === 'python3' || fs.existsSync(p)) || (process.platform === 'win32' ? 'python' : 'python3')
   const unshare = process.env.ESP_WIFI_BRIDGE_UNSHARE || 'unshare'
   const slirpBinary = process.env.ESP_WIFI_BRIDGE_SLIRP || 'slirp4netns'
 
@@ -113,34 +123,43 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
     const value = local
     local = null
     if (!value) return
-    value.child.kill('SIGTERM')
-    value.slirp?.kill('SIGTERM')
+    try { value.child.kill('SIGTERM') } catch {}
+    try { value.slirp?.kill('SIGTERM') } catch {}
     for (const client of value.clients) {
       if (client.readyState === WebSocket.OPEN) client.close(1001, 'Local Wi-Fi bridge stopped.')
     }
   }
 
-  /** Start an unprivileged TAP + slirp4netns NAT bridge with no sudo prompt. */
+  /** Start the ESP Wi-Fi bridge.
+   *  Linux: unprivileged TAP + slirp4netns NAT (real kernel networking, no sudo).
+   *  Windows/macOS: userspace network stack (real host socket proxy, no TAP driver). */
   const startLocalBridge = () => {
     if (local) return Promise.resolve(true)
     if (starting) return starting
-    if (process.platform !== 'linux') {
-      lastError = 'ESP Wi-Fi network bridge is available on Linux only (requires unshare/slirp4netns).'
-      return Promise.resolve(false)
-    }
     lastError = ''
+
+    const useLinuxTap = process.platform === 'linux'
     starting = new Promise((resolve) => {
-      const child = spawn(unshare, ['--user', '--map-root-user', '--net', python, '-u', script], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          ESP_WIFI_BRIDGE_TAP: tap,
-          ESP_WIFI_BRIDGE_NET: cidr,
-          ESP_WIFI_BRIDGE_GATEWAY: gateway,
-          ESP_WIFI_BRIDGE_DNS: dns,
-          ESP_WIFI_BRIDGE_GUEST: guest,
-        },
-      })
+      const childEnv = {
+        ...process.env,
+        ESP_WIFI_BRIDGE_TAP: tap,
+        ESP_WIFI_BRIDGE_NET: cidr,
+        ESP_WIFI_BRIDGE_GATEWAY: gateway,
+        ESP_WIFI_BRIDGE_DNS: dns,
+        ESP_WIFI_BRIDGE_GUEST: guest,
+        ESP_WIFI_BRIDGE_MODE: useLinuxTap ? 'linux' : 'userspace',
+      }
+
+      const child = useLinuxTap
+        ? spawn(unshare, ['--user', '--map-root-user', '--net', python, '-u', script], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: childEnv,
+          })
+        : spawn(python, ['-u', script], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: childEnv,
+          })
+
       let stderr = ''
       let inbound = Buffer.alloc(0)
       let settled = false
@@ -153,20 +172,20 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
         if (!ok) {
           lastError = error || 'The local Wi-Fi bridge could not start.'
           log(lastError)
-          child.kill('SIGTERM')
-          slirp?.kill('SIGTERM')
+          try { child.kill('SIGTERM') } catch {}
+          try { slirp?.kill('SIGTERM') } catch {}
           starting = null
           resolve(false)
           return
         }
-        local = { child, slirp, clients: new Set() }
+        local = { child, slirp, clients: new Set(), mode: useLinuxTap ? 'linux-tap' : 'userspace' }
         child.once('exit', () => { if (local?.child === child) stopLocalBridge() })
         slirp?.once('exit', () => { if (local?.child === child) stopLocalBridge() })
         starting = null
         resolve(true)
       }
 
-      const timer = setTimeout(() => finish(false, `Timed out waiting for ${tap}. ${stderr.slice(-300)}`), 12000)
+      const timer = setTimeout(() => finish(false, `Timed out waiting for ESP Wi-Fi bridge. ${stderr.slice(-300)}`), 12000)
       child.stderr?.on('data', (chunk) => {
         stderr += chunk.toString()
         if (stderr.includes('BRIDGE_READY')) finish(true)
@@ -189,32 +208,40 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
       })
 
       if (!child.pid) {
-        finish(false, 'Could not start the unprivileged bridge worker.')
+        finish(false, 'Could not start the ESP Wi-Fi bridge worker.')
         return
       }
-      slirp = spawn(slirpBinary, ['--configure', `--cidr=${cidr}`, '--mtu=1500', String(child.pid), tap], {
-        stdio: ['ignore', 'ignore', 'pipe'],
-      })
-      slirp.stderr?.on('data', chunk => { stderr += chunk.toString() })
-      slirp.on('error', error => finish(false, `slirp4netns failed: ${error.message}`))
-      slirp.on('exit', (code, signalName) => {
-        if (!settled && signalName !== 'SIGTERM') {
-          finish(false, `slirp4netns exited (${code ?? signalName}). ${stderr.slice(-300)}`)
-        }
-      })
+
+      // Linux only: attach slirp4netns to the unshared netns for real NAT.
+      if (useLinuxTap) {
+        slirp = spawn(slirpBinary, ['--configure', `--cidr=${cidr}`, '--mtu=1500', String(child.pid), tap], {
+          stdio: ['ignore', 'ignore', 'pipe'],
+        })
+        slirp.stderr?.on('data', chunk => { stderr += chunk.toString() })
+        slirp.on('error', error => finish(false, `slirp4netns failed: ${error.message}`))
+        slirp.on('exit', (code, signalName) => {
+          if (!settled && signalName !== 'SIGTERM') {
+            finish(false, `slirp4netns exited (${code ?? signalName}). ${stderr.slice(-300)}`)
+          }
+        })
+      }
     })
     return starting
   }
 
   const handleRequest = (req, res, pathname) => {
     if (pathname === ESP_STATUS) {
-      if (local) return sendJson(res, bridgeStatus(true, 'unprivileged', `Guest Ethernet is attached to ${tap} with slirp4netns NAT.`))
-      if (process.platform !== 'linux') {
-        return sendJson(res, bridgeStatus(false, 'unsupported', 'ESP Wi-Fi network bridge is available on Linux only.'))
+      if (local) {
+        const msg = local.mode === 'linux-tap'
+          ? `Guest Ethernet is attached to ${tap} with slirp4netns NAT.`
+          : 'Guest Ethernet is bridged with a userspace network stack (real host socket NAT).'
+        return sendJson(res, bridgeStatus(true, local.mode, msg))
       }
       void probeRelay().then(online => sendJson(res, bridgeStatus(online, online ? 'daemon' : 'none', online
         ? 'The privileged bridge daemon is online.'
-        : (lastError || 'WireUp can start an unprivileged TAP/NAT bridge automatically.'))))
+        : (lastError || (process.platform === 'linux'
+          ? 'WireUp can start an unprivileged TAP/NAT bridge automatically.'
+          : 'WireUp can start a userspace Wi-Fi network bridge automatically.')))))
       return true
     }
     if (pathname === ESP_START) {
@@ -226,7 +253,10 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
       }
       void startLocalBridge().then((ok) => {
         if (ok) {
-          return sendJson(res, bridgeStatus(true, 'unprivileged', `WireUp attached guest Ethernet to ${tap} with slirp4netns NAT.`))
+          const msg = process.platform === 'linux'
+            ? `WireUp attached guest Ethernet to ${tap} with slirp4netns NAT.`
+            : 'WireUp started a userspace Wi-Fi network bridge (real host socket NAT).'
+          return sendJson(res, bridgeStatus(true, process.platform === 'linux' ? 'linux-tap' : 'userspace', msg))
         }
         void probeRelay().then(online => sendJson(res, bridgeStatus(online, online ? 'daemon' : 'none', online
           ? 'The privileged bridge daemon is online.'
@@ -247,7 +277,7 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
         ws.on('message', (data, isBinary) => {
           const frame = isBinary ? payloadBuffer(data) : null
           if (!frame || frame.length < 14 || frame.length > MAX_FRAME || !local) return
-          local.child.stdin?.write(framePacket(frame))
+          try { local.child.stdin?.write(framePacket(frame)) } catch {}
         })
         return
       }
@@ -305,7 +335,6 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
 
   return { handleRequest, handleUpgrade, close }
 }
-
 function createAndroidBridge({ log = () => {} }) {
   const applianceUrl = (process.env.ANDROID_APPLIANCE_URL || 'http://127.0.0.1:6090').replace(/\/+$/, '')
   const home = os.homedir()
@@ -653,8 +682,8 @@ function createAndroidBridge({ log = () => {} }) {
  * Build the packaged bridge set. `rootDir` is electron/main.cjs's ROOT: the
  * checkout in dev-with-WIREUP_PROD, or resources/app in an installed app.
  */
-function createLocalBridges({ rootDir, log } = {}) {
-  const esp = createEspWifiBridge({ rootDir: rootDir || process.cwd(), log })
+function createLocalBridges({ rootDir, log, pythonPath } = {}) {
+  const esp = createEspWifiBridge({ rootDir: rootDir || process.cwd(), log, pythonPath })
   const android = createAndroidBridge({ log })
   const all = [esp, android]
   return {

@@ -357,6 +357,9 @@ function startBackend() {
     }
   }
 
+  // Expose the resolved Python to local bridges (ESP Wi-Fi bridge worker).
+  process.env.WIREUP_BRIDGE_PYTHON = process.env.WIREUP_BRIDGE_PYTHON || interpreter
+
   logLine(`starting backend ${interpreter} from ${layout.name} (cwd ${cwd}, port ${BACKEND_PORT})`)
 
   const backendEnv = {
