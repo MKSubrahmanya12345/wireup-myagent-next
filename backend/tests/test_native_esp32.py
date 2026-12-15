@@ -89,7 +89,8 @@ def setup(tmp_path, monkeypatch):
 
     async def spawn(*args, **kwargs):
         assert args[1:] == ('-machine', 'esp32', '-display', 'none', '-serial', 'stdio',
-                            '-monitor', 'none', '-nic', 'none', '-drive', 'file=flash.bin,if=mtd,format=raw')
+                            '-monitor', 'none', '-nic', 'none', '-trace', 'enable=memory_region_ops_write',
+                            '-drive', 'file=flash.bin,if=mtd,format=raw')
         assert kwargs['stdin'] == kwargs['stdout'] == kwargs['stderr'] == asyncio.subprocess.PIPE
         path = Path(kwargs['cwd']) / 'flash.bin'
         assert path.read_bytes() == state.binary
@@ -124,7 +125,7 @@ def test_actual_drive_uart_state_stop_and_restart(setup):
     assert response.status_code == 200
     state = response.json()
     assert state['running'] is True
-    assert state['gpio_available'] is False and state['gpio'] == {}
+    assert state['gpio_available'] is True and state['gpio'] == []
     assert state['runtime'] == 'qemu-native' and state['artifact_id'] == 'compiled'
     assert response.headers['cache-control'] == 'no-store'
     setup.client.portal.call(setup.processes[0].stdout.feed_data, b'Hello from firmware\r\n')
@@ -148,6 +149,29 @@ def test_actual_drive_uart_state_stop_and_restart(setup):
     assert restarted['run_id'] != state['run_id']
     assert restarted['serial'] == ''
     assert post(setup, 'stop').status_code == 200
+
+
+def test_gpio_trace_reports_real_output_pin_levels(setup):
+    assert post(setup, 'run', artifact_id='compiled').status_code == 200
+    process = setup.processes[0]
+    trace = ("memory_region_ops_write cpu 0 mr 0x55 addr 0x3ff44024 value 0x804 size 4 name 'esp32.gpio'\n"
+             "memory_region_ops_write cpu 0 mr 0x55 addr 0x3ff44008 value 0x4 size 4 name 'esp32.gpio'\n"
+             "memory_region_ops_write cpu 0 mr 0x55 addr 0x3ff5a0fc value 0x5aa5 size 4 name 'nvram.esp32.efuse'\n")
+    setup.client.portal.call(process.stderr.feed_data, trace.encode())
+    setup.client.portal.call(asyncio.sleep, 0.01)
+    result = get(setup).json()
+    assert result['gpio_available'] is True
+    # GPIO11 is an integrated flash pin, so only the enabled GPIO2 is reported.
+    assert result['gpio'] == [{'pin': 2, 'state': 1}]
+    assert 'memory_region_ops_write' not in result['stderr']
+
+    # A write can be split across reads; the level still updates once complete.
+    setup.client.portal.call(process.stderr.feed_data,
+                             b"memory_region_ops_write cpu 0 mr 0x55 addr 0x3ff4400")
+    setup.client.portal.call(process.stderr.feed_data,
+                             b"c value 0x4 size 4 name 'esp32.gpio'\n")
+    setup.client.portal.call(asyncio.sleep, 0.01)
+    assert get(setup).json()['gpio'] == [{'pin': 2, 'state': 0}]
 
 
 @pytest.mark.parametrize('changes,status', [
@@ -350,6 +374,10 @@ def test_qemu_discovery_is_vendor_only_and_env_is_operator_owned(tmp_path, monke
     path.parent.mkdir(parents=True)
     path.write_bytes(b'operator-installed-binary')
     assert native_esp32.qemu_executable() == str(path.resolve())
+    roms = tmp_path / 'vendor/qemu/esp-qemu-v9.2.2/share/qemu'
+    roms.mkdir(parents=True)
+    (roms / 'esp32-v3-rom.bin').write_bytes(b'rom')
+    assert native_esp32.qemu_data_dir(str(path)) == str(roms)
     monkeypatch.setenv('WIREUP_QEMU_XTENSA', str(tmp_path / 'missing.exe'))
     with pytest.raises(HTTPException):
         native_esp32.qemu_executable()

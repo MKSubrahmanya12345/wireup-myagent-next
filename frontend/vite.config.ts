@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
@@ -40,6 +40,51 @@ function serveRepoVendor(): Plugin {
         }
         next()
       })
+    },
+  }
+}
+
+/** Keep the project gallery's preview URLs valid in both dev and packaged builds. */
+function serveStarterThumbnails(): Plugin {
+  const publicDir = path.resolve(repoRoot, 'frontend/public/starter-thumbnails')
+  const upstreamDir = path.resolve(repoRoot, 'vendor/velxio/frontend/public/examples-thumbs')
+  const templatesPath = path.resolve(repoRoot, 'backend/templates/velxio-examples.json')
+
+  const resolveThumbnail = (filename: string) => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\.webp$/.test(filename)) return null
+    const firstParty = path.resolve(publicDir, filename)
+    const upstream = path.resolve(upstreamDir, filename)
+    return existsSync(firstParty) ? firstParty : existsSync(upstream) ? upstream : null
+  }
+
+  return {
+    name: 'wireup-starter-thumbnails',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = (req.url || '').split('?', 1)[0]
+        if (!pathname.startsWith('/starter-thumbnails/')) return next()
+        const filename = path.basename(pathname)
+        const source = resolveThumbnail(filename)
+        if (!source) return next()
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'image/webp')
+        res.setHeader('Cache-Control', 'public, max-age=86400')
+        createReadStream(source).on('error', next).pipe(res)
+      })
+    },
+    closeBundle() {
+      if (!existsSync(templatesPath) || !existsSync(upstreamDir)) return
+      const templates = JSON.parse(readFileSync(templatesPath, 'utf8')) as Array<{ id?: unknown }>
+      const outputDir = path.resolve(repoRoot, 'frontend/dist/starter-thumbnails')
+      mkdirSync(outputDir, { recursive: true })
+      for (const template of templates) {
+        if (typeof template.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(template.id)) continue
+        const filename = `${template.id}.webp`
+        const destination = path.join(outputDir, filename)
+        if (existsSync(destination)) continue
+        const source = path.join(upstreamDir, filename)
+        if (existsSync(source)) copyFileSync(source, destination)
+      }
     },
   }
 }
@@ -751,7 +796,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     envDir: repoRoot,
-    plugins: [react(), tailwindcss(), serveRepoVendor(), serveEspWifiBridge(), serveAndroidSnakeBridge(), ignoreVendoredRp2040EvalWarning()],
+    plugins: [react(), tailwindcss(), serveRepoVendor(), serveStarterThumbnails(), serveEspWifiBridge(), serveAndroidSnakeBridge(), ignoreVendoredRp2040EvalWarning()],
     assetsInclude: ['**/*.wasm'],
     optimizeDeps: { include: ['avr8js', 'rp2040js', '@wokwi/elements', 'littlefs'] },
     build: { chunkSizeWarningLimit: 2000 },

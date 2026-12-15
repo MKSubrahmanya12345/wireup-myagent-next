@@ -40,3 +40,8 @@
 .pfv-code .token.regex,.pfv-code .token.important,.pfv-code .token.deleted{color:light-dark(#a31515,#d16969)}
 .pfv-code .token.bold{font-weight:700}.pfv-code .token.italic{font-style:italic}
 .pfv-combined{display:flex;flex-direction:column;height:100%;min-height:0}.pfv-combined>.pfv-list{flex:0 0 35%}.pfv-combined>.pfv-content-panel{flex:1}
+.pfv-save-state.typing{color:light-dark(#8250df,#c8a6ff);animation:pfv-typing-pulse 1.1s ease-in-out infinite}
+.pfv-code.is-typing .pfv-code-pre::after{content:"▍";margin-left:1px;color:light-dark(#8250df,#c8a6ff);animation:pfv-caret .8s steps(2,start) infinite}
+@keyframes pfv-typing-pulse{50%{opacity:.45}}
+@keyframes pfv-caret{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.pfv-save-state.typing,.pfv-code.is-typing .pfv-code-pre::after{animation:none}}

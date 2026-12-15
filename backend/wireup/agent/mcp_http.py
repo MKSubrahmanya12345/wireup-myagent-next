@@ -8,7 +8,7 @@ on its own host, so it needs a URL instead:
      "headers": {"Authorization": "Bearer $WIREUP_MCP_TOKEN"}}
 
 This module serves the same JSON-RPC surface over Streamable HTTP. It reuses
-``handle_message_async`` so a remote agent sees exactly the same 31 tools,
+``handle_message_async`` so a remote agent sees the exact same tools,
 schemas, instructions and error text as a local one — no second, weaker catalog.
 
 Transport details that matter to real clients:
@@ -69,8 +69,8 @@ READ_ONLY_TOOLS = frozenset({
     'get_example_reference', 'search_libraries', 'list_libraries',
     'validate_circuit', 'analyze_preflight', 'generate_bom',
     'read_firmware', 'read_compiler_errors', 'read_simulation_results',
-    'read_instruments', 'list_software_files', 'read_software_file',
-    'read_software_diagnostics', 'analyze_software_contract', 'calculator',
+    'read_instruments', 'read_software_diagnostics', 'analyze_software_contract',
+    'calculator',
 })
 
 
@@ -176,8 +176,14 @@ async def resolve_session_owner(session_id: str | None) -> str | None:
     return owner_id
 
 
-async def dispatch(name: str, arguments: dict, session_id: str | None = None) -> dict[str, Any]:
+async def dispatch(name: str, arguments: dict, session_id: str | None = None,
+                   default_project_id: str | None = None) -> dict[str, Any]:
     """Run a tool call in a runtime bound to its saved conversation's owner.
+
+    ``default_project_id`` comes from the per-project opencode.jsonc (header or
+    query string). OpenCode's MCP session id is its own ``ses_...`` id, so this
+    is what keeps tools on the project whose terminal launched them instead of
+    letting a fresh runtime create a second project.
 
     The whole dispatch (tenant lookup + project load + tool + persistence) is
     timed: on a split deployment this is exactly the cost of one agent-box ->
@@ -189,6 +195,8 @@ async def dispatch(name: str, arguments: dict, session_id: str | None = None) ->
     try:
         owner_id = await resolve_session_owner(session_id)
         runtime = registry.get(session_id, owner_id=owner_id)
+        if default_project_id:
+            await runtime.bind_project(default_project_id)
         try:
             result = await runtime.dispatch(name, arguments)
         except Exception as error:  # tool failures are data for the agent
@@ -202,9 +210,28 @@ async def dispatch(name: str, arguments: dict, session_id: str | None = None) ->
                     name, duration_ms, session_id or 'default', ok)
 
 
-async def _handle(body: Any, request: Request, session_id: str) -> Response:
+_session_aliases: dict[str, set[str]] = {}
+_session_aliases_lock = threading.Lock()
+
+
+def _remember_session_alias(http_session: str, meta_session: str | None) -> None:
+    if not http_session or not meta_session or http_session == meta_session:
+        return
+    with _session_aliases_lock:
+        aliases = _session_aliases.setdefault(http_session, set())
+        if len(aliases) < 32:
+            aliases.add(meta_session)
+        if len(_session_aliases) > 256:
+            _session_aliases.pop(next(iter(_session_aliases)))
+
+
+async def _handle(body: Any, request: Request, session_id: str,
+                  default_project_id: str | None = None) -> Response:
     async def call(name: str, arguments: dict, meta_session: str | None = None):
-        return await dispatch(name, arguments, meta_session or session_id or None)
+        if session_id and meta_session:
+            _remember_session_alias(session_id, meta_session)
+        return await dispatch(name, arguments, meta_session or session_id or None,
+                              default_project_id=default_project_id)
 
     headers = {'cache-control': 'no-store'}
     if isinstance(body, list):
@@ -272,7 +299,14 @@ async def mcp_http(request: Request):
     # tools/call timings are emitted by dispatch(), where the full tool cost is
     # known; logging them here as well would double every MCP line in the logs.
 
-    response = await _handle(body, request, session_id)
+    # The project's generated opencode.jsonc pins the terminal to one canvas.
+    # OpenCode's own MCP session id cannot name that project, so carry it here.
+    default_project_id = (
+        request.headers.get('x-wireup-project')
+        or request.query_params.get('project_id')
+        or ''
+    ).strip() or None
+    response = await _handle(body, request, session_id, default_project_id)
     if issued:
         response.headers[SESSION_HEADER] = issued
     return response
@@ -286,5 +320,11 @@ async def mcp_http_get():
 
 @router.delete('/http', include_in_schema=False)
 async def mcp_http_delete(request: Request, _: None = Depends(require_local_or_token)):
-    await registry.reset(_session_from(request) or None)
-    return {'ok': True, 'closed': _session_from(request) or 'default'}
+    session_id = _session_from(request)
+    await registry.reset(session_id or None)
+    if session_id:
+        with _session_aliases_lock:
+            aliases = _session_aliases.pop(session_id, ())
+        for alias in aliases:
+            await registry.reset(alias)
+    return {'ok': True, 'closed': session_id or 'default'}

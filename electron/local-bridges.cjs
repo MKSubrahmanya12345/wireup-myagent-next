@@ -124,6 +124,10 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
   const startLocalBridge = () => {
     if (local) return Promise.resolve(true)
     if (starting) return starting
+    if (process.platform !== 'linux') {
+      lastError = 'ESP Wi-Fi network bridge is available on Linux only (requires unshare/slirp4netns).'
+      return Promise.resolve(false)
+    }
     lastError = ''
     starting = new Promise((resolve) => {
       const child = spawn(unshare, ['--user', '--map-root-user', '--net', python, '-u', script], {
@@ -205,6 +209,9 @@ function createEspWifiBridge({ rootDir, log = () => {} }) {
   const handleRequest = (req, res, pathname) => {
     if (pathname === ESP_STATUS) {
       if (local) return sendJson(res, bridgeStatus(true, 'unprivileged', `Guest Ethernet is attached to ${tap} with slirp4netns NAT.`))
+      if (process.platform !== 'linux') {
+        return sendJson(res, bridgeStatus(false, 'unsupported', 'ESP Wi-Fi network bridge is available on Linux only.'))
+      }
       void probeRelay().then(online => sendJson(res, bridgeStatus(online, online ? 'daemon' : 'none', online
         ? 'The privileged bridge daemon is online.'
         : (lastError || 'WireUp can start an unprivileged TAP/NAT bridge automatically.'))))

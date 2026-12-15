@@ -37,10 +37,7 @@ const AGENT_ORIGIN = (() => {
       return new URL(configured).origin
     } catch { /* fall through */ }
   }
-  if (app.isPackaged || process.env.WIREUP_PROD === '1') {
-    return 'http://127.0.0.1:4097'
-  }
-  return 'https://wireup-agent.onrender.com'
+  return `http://127.0.0.1:${AGENT_PORT}`
 })()
 const ROOT = app.isPackaged ? path.join(process.resourcesPath, 'app') : path.join(__dirname, '..')
 const IS_PROD = app.isPackaged || process.env.WIREUP_PROD === '1'
@@ -101,10 +98,97 @@ function pythonInVenv(venvDir) {
     : path.join(venvDir, 'bin', 'python')
 }
 
+// Windows embeddable Python reads pythonXY._pth and ignores PYTHONPATH, so the
+// backend source directory must be listed there. Returns the patched filename
+// when it made a change, otherwise null.
+function ensureWindowsPythonPth(runtimeDir, backendSourceDir) {
+  let entries
+  try {
+    entries = fs.readdirSync(runtimeDir)
+  } catch {
+    return null
+  }
+  const pthName = entries.find((name) => /^python\d+.*\._pth$/i.test(name))
+  if (!pthName) return null
+  const pthPath = path.join(runtimeDir, pthName)
+  let content = ''
+  try {
+    content = fs.readFileSync(pthPath, 'utf8')
+  } catch {
+    return null
+  }
+
+  let changed = false
+  if (/^#\s*import\s+site\s*$/mi.test(content)) {
+    content = content.replace(/^#\s*import\s+site\s*$/mi, 'import site')
+    changed = true
+  }
+
+  const ensureLine = (line) => {
+    const needle = line.trim().toLowerCase()
+    const has = content.split(/\r?\n/).some((l) => l.trim().toLowerCase() === needle)
+    if (has) return
+    if (!content.endsWith('\n')) content += '\n'
+    content += line + '\n'
+    changed = true
+  }
+
+  ensureLine('Lib\\site-packages')
+
+  // Prefer a relative path from the runtime dir so the install stays portable.
+  let sourceEntry = '../python'
+  if (backendSourceDir) {
+    try {
+      const rel = path.relative(runtimeDir, backendSourceDir)
+      if (rel && !path.isAbsolute(rel)) sourceEntry = rel.replace(/\//g, '\\')
+    } catch { /* keep default */ }
+  }
+  ensureLine(sourceEntry)
+  // The local agent lives under <source>/langgraph-agent and is launched as
+  // `python -m lgraph_agent`.
+  ensureLine(sourceEntry.replace(/[\\\/]+$/, '') + '\\langgraph-agent')
+  // Also add the absolute path as a fallback (harmless if duplicate detection differs).
+  if (backendSourceDir) {
+    const abs = path.resolve(backendSourceDir)
+    const normalizedAbs = abs.toLowerCase()
+    const hasAbs = content.split(/\r?\n/).some((l) => l.trim().toLowerCase() === normalizedAbs)
+    if (!hasAbs) {
+      if (!content.endsWith('\n')) content += '\n'
+      content += abs + '\n'
+      changed = true
+    }
+    const agentAbs = path.join(abs, 'langgraph-agent')
+    const agentAbsNorm = agentAbs.toLowerCase()
+    const hasAgentAbs = content.split(/\r?\n/).some((l) => l.trim().toLowerCase() === agentAbsNorm)
+    if (!hasAgentAbs) {
+      if (!content.endsWith('\n')) content += '\n'
+      content += agentAbs + '\n'
+      changed = true
+    }
+  }
+
+  if (!changed) return null
+  fs.writeFileSync(pthPath, content, 'utf8')
+  return pthName
+}
+
 function installDir() {
-  return process.env.WIREUP_INSTALL_DIR
-    ? path.resolve(process.env.WIREUP_INSTALL_DIR)
-    : (app.isPackaged ? path.dirname(ROOT) : ROOT)
+  if (process.env.WIREUP_INSTALL_DIR) return path.resolve(process.env.WIREUP_INSTALL_DIR)
+  if (!app.isPackaged) return ROOT
+  // Installed layout: <installDir>/app/<exe> with python-runtime/ or python/
+  // as siblings of app/. This also works when the user launches the exe
+  // directly instead of going through the launcher that sets WIREUP_INSTALL_DIR.
+  const exeDir = path.dirname(process.execPath)
+  const candidate = path.dirname(exeDir)
+  if (
+    fs.existsSync(path.join(candidate, 'python-runtime')) ||
+    fs.existsSync(path.join(candidate, 'python', 'backend')) ||
+    fs.existsSync(path.join(candidate, 'env.cmd')) ||
+    fs.existsSync(path.join(candidate, 'env.sh'))
+  ) {
+    return candidate
+  }
+  return path.dirname(ROOT)
 }
 
 // The backend can live in one of three layouts. Prefer the installer layout,
@@ -259,20 +343,69 @@ function startBackend() {
     logLine(backendStartError)
     return null
   }
+
+  // Windows embeddable Python ignores PYTHONPATH when a pythonXY._pth file is
+  // present. Older installers missed adding the backend source dir, which
+  // makes `python -m backend.run` fail with "No module named backend". Patch
+  // the ._pth in place so existing installs self-heal.
+  if (isWindows() && layout.venvDir && fs.existsSync(layout.venvDir)) {
+    try {
+      const patched = ensureWindowsPythonPth(layout.venvDir, pythonPath)
+      if (patched) logLine(`patched embedded Python ._pth for backend imports (${patched})`)
+    } catch (error) {
+      logLine(`could not patch embedded Python ._pth: ${error?.message || error}`)
+    }
+  }
+
   logLine(`starting backend ${interpreter} from ${layout.name} (cwd ${cwd}, port ${BACKEND_PORT})`)
+
+  const backendEnv = {
+    ...process.env,
+    WIREUP_PROD: IS_PROD ? '1' : (process.env.WIREUP_PROD || '0'),
+    BACKEND_PORT: String(BACKEND_PORT),
+    // Never leave a reloader child behind when this app quits.
+    WIREUP_NO_RELOAD: '1',
+    // Explicitly ensure the backend package is importable even if the
+    // launcher env didn't carry PYTHONPATH through.
+    PYTHONPATH: [pythonPath, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
+  }
+  if (!backendEnv.DATABASE_URL) {
+    // Prefer the install's generated .env (written by the installer). This also
+    // helps when the app is launched directly without env.cmd being sourced.
+    const envCandidates = [
+      path.join(installDir(), 'python', '.env'),
+      path.join(ROOT, '.env'),
+    ]
+    for (const envFile of envCandidates) {
+      try {
+        if (!fs.existsSync(envFile)) continue
+        const raw = fs.readFileSync(envFile, 'utf8')
+        for (const line of raw.split(/\r?\n/)) {
+          const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
+          if (!m) continue
+          const key = m[1]
+          let value = m[2].trim()
+          if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+            value = value.slice(1, -1)
+          }
+          if (!backendEnv[key]) backendEnv[key] = value
+        }
+      } catch { /* ignore */ }
+    }
+  }
+  if (!backendEnv.DATABASE_URL) {
+    const rootEnv = path.join(ROOT, '.env')
+    const hasDbInEnv = fs.existsSync(rootEnv) && /^DATABASE_URL=/m.test(fs.readFileSync(rootEnv, 'utf8'))
+    if (!hasDbInEnv) {
+      const dataDir = path.join(ROOT, 'backend', 'data')
+      try { fs.mkdirSync(dataDir, { recursive: true }) } catch {}
+      backendEnv.DATABASE_URL = `sqlite+aiosqlite:///${path.join(dataDir, 'wireup-local.db')}`
+    }
+  }
 
   const child = spawn(interpreter, ['-m', 'backend.run'], {
     cwd,
-    env: {
-      ...process.env,
-      WIREUP_PROD: IS_PROD ? '1' : (process.env.WIREUP_PROD || '0'),
-      BACKEND_PORT: String(BACKEND_PORT),
-      // Never leave a reloader child behind when this app quits.
-      WIREUP_NO_RELOAD: '1',
-      // Explicitly ensure the backend package is importable even if the
-      // launcher env didn't carry PYTHONPATH through.
-      PYTHONPATH: [pythonPath, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
-    },
+    env: backendEnv,
     // No `detached` on Windows: `detached: true` with piped stdio is a known
     // reliability pitfall there and left the backend unreachable (ECONNREFUSED).
     // A plain hidden child mirrors the launcher's `start /B` that worked; the
@@ -556,7 +689,7 @@ function backendHeaders(headers, includeUpgrade) {
 }
 
 /** Health is a real HTTP probe, not just "a socket is listening". */
-function probeBackend(timeoutMs = 5000) {
+function probeHttpHealth(port, route, timeoutMs = 5000) {
   return new Promise((resolve) => {
     let settled = false
     const finish = (value) => {
@@ -566,8 +699,8 @@ function probeBackend(timeoutMs = 5000) {
     }
     const req = http.get({
       host: HOST,
-      port: BACKEND_PORT,
-      path: '/api/health',
+      port,
+      path: route,
       timeout: timeoutMs,
       headers: { accept: 'application/json' },
     }, (res) => {
@@ -580,21 +713,29 @@ function probeBackend(timeoutMs = 5000) {
         const status = res.statusCode || 0
         finish({
           up: status >= 200 && status < 300,
-          port: BACKEND_PORT,
+          port,
           status,
           detail: body.trim().slice(0, 180) || `HTTP ${status}`,
         })
       })
-      res.on('error', () => finish({ up: false, port: BACKEND_PORT, status: res.statusCode || 0, detail: 'Health response was interrupted.' }))
+      res.on('error', () => finish({ up: false, port, status: res.statusCode || 0, detail: 'Health response was interrupted.' }))
     })
     req.on('timeout', () => {
       req.destroy()
-      finish({ up: false, port: BACKEND_PORT, status: null, detail: `Timed out after ${timeoutMs} ms.` })
+      finish({ up: false, port, status: null, detail: `Timed out after ${timeoutMs} ms.` })
     })
     req.on('error', (error) => {
-      finish({ up: false, port: BACKEND_PORT, status: null, detail: error?.message || 'Connection failed.' })
+      finish({ up: false, port, status: null, detail: error?.message || 'Connection failed.' })
     })
   })
+}
+
+function probeBackend(timeoutMs = 5000) {
+  return probeHttpHealth(BACKEND_PORT, '/api/health', timeoutMs)
+}
+
+function probeAgent(timeoutMs = 1500) {
+  return probeHttpHealth(AGENT_PORT, '/health', timeoutMs)
 }
 
 function proxyHttpRequest(req, res) {
@@ -888,6 +1029,13 @@ function loadDevWindow(win) {
   load()
 }
 
+async function ensureAgent() {
+  const health = await probeAgent(1500)
+  if (health.up) return health
+  startAgent()
+  return health
+}
+
 // Reuse an already-running backend when present; otherwise start one and wait
 // for a real HTTP health answer. The timeout is short in dev so a broken
 // backend never holds the Vite UI hostage.
@@ -896,7 +1044,7 @@ async function ensureBackend(timeoutMs) {
   if (health.up) return health
   console.warn(`[wireup-mcp] backend at ${HOST}:${BACKEND_PORT} is down (${health.detail}); starting it…`)
   startBackend()
-  startAgent()
+  await ensureAgent()
   health = await waitForBackend(timeoutMs)
   return health
 }
@@ -951,7 +1099,7 @@ async function createWindow() {
   const health = await ensureBackend(IS_PROD ? undefined : 20000)
   // The agent is independent of how the backend came up: start it even when an
   // already-running backend made ensureBackend return early.
-  startAgent()
+  await ensureAgent()
   if (!health.up) {
     // Keep the detailed failure (backend stderr / exit reason) so the error
     // page can show the real cause instead of a bare ECONNREFUSED.

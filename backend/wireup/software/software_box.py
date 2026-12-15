@@ -8,8 +8,8 @@ Mirrors the OpenCode Agent Box architecture (`backend/agent_box.py`):
 - When `SOFTWARE_BOX_URL` is configured (e.g. `https://wireup-software-box.onrender.com`),
   `wireup-backend` dispatches execution, process lifecycle, logs, and live HTTP
   proxy traffic to that dedicated container authenticated via `Bearer $SOFTWARE_BOX_TOKEN`.
-- When `SOFTWARE_BOX_URL` is unset, it falls back seamlessly to `LocalSoftwareRunner`
-  with scrubbed child environments so secrets never leak to user/agent code.
+- When `SOFTWARE_BOX_URL` is unset, development mode may use `LocalSoftwareRunner`
+  with a scrubbed child environment. This is not an OS sandbox and is disabled in production.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def configured_url() -> str:
         return ''
     parsed = urlsplit(raw)
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
-        logger.warning('Ignoring malformed SOFTWARE_BOX_URL %r; falling back to local Software Box runner.', raw)
+        logger.warning('Ignoring malformed SOFTWARE_BOX_URL %r; local runner is available only outside production.', raw)
         return ''
     return raw
 
@@ -941,6 +941,15 @@ class LocalSoftwareRunner:
 local_runner = LocalSoftwareRunner()
 
 
+def _local_runner_or_raise() -> LocalSoftwareRunner:
+    """Keep host-side code execution available only outside production."""
+    if os.getenv('WIREUP_DEPLOYMENT', '').strip().lower() == 'production':
+        raise SoftwareBoxError(
+            'Local software execution is disabled in production. Configure the isolated Software Box service.'
+        )
+    return local_runner
+
+
 class SoftwareBoxBridge:
     """Unified client that uses remote `SOFTWARE_BOX_URL` when configured, else `local_runner`."""
 
@@ -994,6 +1003,13 @@ class SoftwareBoxBridge:
                 return {**remote, 'configured': True, 'mode': 'remote', 'origin': configured_url()}
             except Exception as exc:
                 return {'ok': False, 'configured': True, 'mode': 'remote', 'origin': configured_url(), 'error': str(exc)}
+        if os.getenv('WIREUP_DEPLOYMENT', '').strip().lower() == 'production':
+            return {
+                'ok': False,
+                'configured': False,
+                'mode': 'disabled',
+                'error': 'SOFTWARE_BOX_URL must point to the isolated Software Box in production.',
+            }
         return {**local_runner.status(), 'configured': False}
 
     async def deploy(
@@ -1010,7 +1026,7 @@ class SoftwareBoxBridge:
                 f'/apps/{_validate_app_id(app_id)}/deploy',
                 json_body={'files': files, 'start_command': start_command, 'force_restart': force_restart},
             )
-        return await local_runner.deploy_workspace(
+        return await _local_runner_or_raise().deploy_workspace(
             app_id, files, start_command=start_command, force_restart=force_restart,
         )
 
@@ -1029,7 +1045,7 @@ class SoftwareBoxBridge:
                 json_body={'command': command, 'timeout_s': timeout_s, 'files': files},
                 timeout=max(35.0, timeout_s + 10.0),
             )
-        return await local_runner.exec_command(app_id, command, timeout_s=timeout_s, files=files)
+        return await _local_runner_or_raise().exec_command(app_id, command, timeout_s=timeout_s, files=files)
 
     async def manage_server(
         self,
@@ -1045,7 +1061,7 @@ class SoftwareBoxBridge:
                 f'/apps/{_validate_app_id(app_id)}/server',
                 json_body={'action': action, 'files': files, 'start_command': start_command},
             )
-        return await local_runner.manage_server(
+        return await _local_runner_or_raise().manage_server(
             app_id, action, files=files, start_command=start_command,
         )
 
@@ -1068,12 +1084,12 @@ class SoftwareBoxBridge:
                     'logs': [],
                     'warning': str(exc),
                 }
-        return local_runner.get_logs(clean)
+        return _local_runner_or_raise().get_logs(clean)
 
     async def ingest_telemetry(self, app_id: str, points: list[dict[str, Any]]) -> dict[str, Any]:
         if is_remote_configured():
             return await self._remote_request('POST', f'/apps/{_validate_app_id(app_id)}/telemetry', json_body={'points': points})
-        return local_runner.ingest_telemetry(app_id, points)
+        return _local_runner_or_raise().ingest_telemetry(app_id, points)
 
     async def query_telemetry(
         self,
@@ -1095,9 +1111,15 @@ class SoftwareBoxBridge:
                     wake_on_cold_start=False,
                 )
             except Exception as exc:
+                if os.getenv('WIREUP_DEPLOYMENT', '').strip().lower() == 'production':
+                    raise SoftwareBoxError(f'Software Box telemetry is unavailable: {exc}') from exc
                 logger.warning('Software Box telemetry read fallback for %s: %s', clean, exc)
-                return local_runner.query_telemetry(clean, metric=metric, bucket=bucket, limit=limit, autoseed=autoseed)
-        return local_runner.query_telemetry(clean, metric=metric, bucket=bucket, limit=limit, autoseed=autoseed)
+                return _local_runner_or_raise().query_telemetry(
+                    clean, metric=metric, bucket=bucket, limit=limit, autoseed=autoseed,
+                )
+        return _local_runner_or_raise().query_telemetry(
+            clean, metric=metric, bucket=bucket, limit=limit, autoseed=autoseed,
+        )
 
     async def proxy(
         self,
@@ -1138,7 +1160,7 @@ class SoftwareBoxBridge:
                     'json': {'error': str(exc)},
                     'text': None,
                 }
-        return await local_runner.proxy_request(
+        return await _local_runner_or_raise().proxy_request(
             clean,
             method,
             subpath,

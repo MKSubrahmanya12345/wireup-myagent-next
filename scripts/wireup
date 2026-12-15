@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SELF_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO_ROOT="$(cd "$(dirname "$SELF_PATH")/.." && pwd)"
+BACKEND_PORT="${BACKEND_PORT:-8000}"
+AGENT_PORT="${AGENT_PORT:-4097}"
+VITE_PORT="${VITE_PORT:-5173}"
+
+find_beta_launcher() {
+  local candidates=()
+  if [[ -n "${WIREUP_BETA_LAUNCHER:-}" ]]; then
+    candidates+=("$WIREUP_BETA_LAUNCHER")
+  fi
+  if [[ -n "${WIREUP_INSTALL_DIR:-}" ]]; then
+    candidates+=("${WIREUP_INSTALL_DIR%/}/bin/wireup")
+  fi
+  candidates+=(
+    "$HOME/.local/opt/wireup/bin/wireup"
+    "/opt/wireup/bin/wireup"
+    "/usr/local/opt/wireup/bin/wireup"
+  )
+  local candidate resolved
+  for candidate in "${candidates[@]}"; do
+    if [[ -x "$candidate" ]]; then
+      resolved="$(readlink -f "$candidate" 2>/dev/null || printf '%s' "$candidate")"
+      if [[ "$resolved" != "$SELF_PATH" ]]; then
+        printf '%s' "$candidate"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+port_is_listening() {
+  local port="$1"
+  python3 - "$port" <<'PY' >/dev/null 2>&1
+import errno, socket, sys
+port = int(sys.argv[1])
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+    s.settimeout(0.3)
+    if s.connect_ex(("127.0.0.1", port)) == 0:
+        sys.exit(0)
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+    try:
+        s.bind(("127.0.0.1", port))
+        sys.exit(1)
+    except OSError as exc:
+        sys.exit(0 if exc.errno == errno.EADDRINUSE else 1)
+PY
+}
+
+http_is_up() {
+  local url="$1"
+  python3 - "$url" <<'PY' >/dev/null 2>&1
+import sys, urllib.request
+try:
+    with urllib.request.urlopen(sys.argv[1], timeout=1.0) as resp:
+        sys.exit(0 if 200 <= resp.status < 400 else 1)
+except Exception:
+    sys.exit(1)
+PY
+}
+
+pids_on_port() {
+  local port="$1"
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true
+    return
+  fi
+  if command -v fuser >/dev/null 2>&1; then
+    fuser -n tcp "$port" 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+$' || true
+    return
+  fi
+  if command -v ss >/dev/null 2>&1; then
+    ss -tlnp "sport = :$port" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true
+  fi
+}
+
+port_owner_label() {
+  local port="$1"
+  local pid cmd
+  pid="$(pids_on_port "$port" | head -n 1 || true)"
+  if [[ -z "$pid" ]]; then
+    return 0
+  fi
+  cmd="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+  if [[ "$cmd" == *"$REPO_ROOT"* ]]; then
+    printf 'dev (pid %s)' "$pid"
+  elif [[ "$cmd" == *"/.local/opt/wireup/"* || "$cmd" == *"/opt/wireup/"* ]]; then
+    printf 'beta app (pid %s)' "$pid"
+  else
+    printf 'pid %s' "$pid"
+  fi
+}
+
+stop_wireup_processes() {
+  local stopped=0
+  local port pid
+
+  # Stop Electron apps first so they do not respawn backend/agent during cleanup.
+  local electron_patterns=(
+    "$REPO_ROOT/node_modules/.bin/electron"
+    "$REPO_ROOT/node_modules/electron/dist/electron"
+    "$HOME/.local/opt/wireup/app/wireup-mcp"
+    "/opt/wireup/app/wireup-mcp"
+  )
+  local pat
+  for pat in "${electron_patterns[@]}"; do
+    if pgrep -f "$pat" >/dev/null 2>&1; then
+      pkill -f "$pat" 2>/dev/null || true
+      stopped=1
+    fi
+  done
+
+  for port in "$BACKEND_PORT" "$AGENT_PORT" "$VITE_PORT"; do
+    while read -r pid; do
+      [[ -n "$pid" ]] || continue
+      if kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null || true
+        stopped=1
+      fi
+    done < <(pids_on_port "$port")
+  done
+
+  if [[ "$stopped" -eq 1 ]]; then
+    sleep 0.8
+    for port in "$BACKEND_PORT" "$AGENT_PORT" "$VITE_PORT"; do
+      while read -r pid; do
+        [[ -n "$pid" ]] || continue
+        if kill -0 "$pid" 2>/dev/null; then
+          kill -9 "$pid" 2>/dev/null || true
+        fi
+      done < <(pids_on_port "$port")
+    done
+    echo "Stopped running WireUp services."
+  else
+    echo "No running WireUp services found."
+  fi
+}
+
+print_status() {
+  local owner
+  echo "WireUp Dev Phase ($REPO_ROOT):"
+  if http_is_up "http://127.0.0.1:${BACKEND_PORT}/api/health"; then
+    owner="$(port_owner_label "$BACKEND_PORT")"
+    echo "  backend  (:$BACKEND_PORT)  UP${owner:+  [$owner]}"
+  elif port_is_listening "$BACKEND_PORT"; then
+    owner="$(port_owner_label "$BACKEND_PORT")"
+    echo "  backend  (:$BACKEND_PORT)  BUSY${owner:+  [$owner]}"
+  else
+    echo "  backend  (:$BACKEND_PORT)  DOWN"
+  fi
+
+  if http_is_up "http://127.0.0.1:${AGENT_PORT}/health"; then
+    owner="$(port_owner_label "$AGENT_PORT")"
+    echo "  agent    (:$AGENT_PORT)  UP${owner:+  [$owner]}"
+  elif port_is_listening "$AGENT_PORT"; then
+    owner="$(port_owner_label "$AGENT_PORT")"
+    echo "  agent    (:$AGENT_PORT)  BUSY${owner:+  [$owner]}"
+  else
+    echo "  agent    (:$AGENT_PORT)  DOWN"
+  fi
+
+  if port_is_listening "$VITE_PORT"; then
+    owner="$(port_owner_label "$VITE_PORT")"
+    echo "  frontend (:$VITE_PORT)  UP${owner:+  [$owner]}"
+  else
+    echo "  frontend (:$VITE_PORT)  DOWN"
+  fi
+
+  echo ""
+  echo "WireUp Beta App Phase:"
+  if beta_bin="$(find_beta_launcher)"; then
+    echo "  installed launcher: $beta_bin"
+  else
+    echo "  not installed (checked ~/.local/opt/wireup/bin/wireup, /opt/wireup/bin/wireup)"
+  fi
+}
+
+print_help() {
+  cat <<EOF
+WireUp CLI (Dev Phase + Beta App Phase)
+
+Usage:
+  wireup start [--browser] [--restart]
+                             Start Dev Phase from $REPO_ROOT
+                             (Backend :$BACKEND_PORT, Agent :$AGENT_PORT, Vite :$VITE_PORT, Electron)
+                             --browser  Run Backend + Agent + Vite without Electron
+                             --restart  Stop any running WireUp services on those ports first
+  wireup stop                Stop running WireUp Dev / Beta services on dev ports
+  wireup status              Show Dev Phase & Beta App status
+  wireup beta [--local]      Launch installed Beta App, or run packaged mode locally (--local)
+  wireup                     Launch installed Beta App (when installed)
+  wireup help                Show this help
+EOF
+}
+
+cmd_start() {
+  local mode="desktop"
+  local restart=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --browser)
+        mode="browser"
+        shift
+        ;;
+      --restart|-r)
+        restart=1
+        shift
+        ;;
+      -h|--help)
+        print_help
+        return 0
+        ;;
+      *)
+        echo "Unknown option for 'wireup start': $1" >&2
+        return 2
+        ;;
+    esac
+  done
+
+  if [[ "$restart" -eq 1 ]]; then
+    stop_wireup_processes
+  fi
+
+  local busy=()
+  local port owner
+  for port in "$BACKEND_PORT" "$AGENT_PORT" "$VITE_PORT"; do
+    if port_is_listening "$port"; then
+      owner="$(port_owner_label "$port")"
+      if [[ -n "$owner" ]]; then
+        busy+=("$port ($owner)")
+      else
+        busy+=("$port")
+      fi
+    fi
+  done
+  if (( ${#busy[@]} > 0 )); then
+    echo "WireUp port(s) already in use: ${busy[*]}" >&2
+    echo "Run 'wireup stop' (or 'wireup start --restart') to clear them and start Dev Phase." >&2
+    return 1
+  fi
+
+  cd "$REPO_ROOT"
+  echo "Starting WireUp Dev Phase ($REPO_ROOT)"
+  echo "  Backend : http://127.0.0.1:${BACKEND_PORT}"
+  echo "  Agent   : http://127.0.0.1:${AGENT_PORT}"
+  echo "  Frontend: http://127.0.0.1:${VITE_PORT}"
+  if [[ "$mode" == "browser" ]]; then
+    echo "  Mode    : browser only (Ctrl+C to stop)"
+    exec npm run dev:browser
+  else
+    echo "  Mode    : full stack + Electron window (close Electron or Ctrl+C to stop)"
+    exec npm run dev:start
+  fi
+}
+
+cmd_beta() {
+  if [[ "${1:-}" == "--local" || "${1:-}" == "--build" ]]; then
+    cd "$REPO_ROOT"
+    exec npm run electron:build
+  fi
+  if beta_bin="$(find_beta_launcher)"; then
+    exec "$beta_bin" "$@"
+  fi
+  echo "WireUp Beta App is not installed on this machine yet." >&2
+  echo "  - Run Dev Phase:               wireup start" >&2
+  echo "  - Test packaged Beta locally:  wireup beta --local" >&2
+  echo "  - Check status:                wireup status" >&2
+  return 1
+}
+
+if [[ $# -eq 0 ]]; then
+  if beta_bin="$(find_beta_launcher)"; then
+    exec "$beta_bin"
+  fi
+  echo "WireUp Beta App is not installed on this machine yet."
+  echo "  - Start Dev Phase:             wireup start"
+  echo "  - Test packaged Beta locally:  wireup beta --local"
+  echo "  - Show all commands:           wireup help"
+  exit 1
+fi
+
+subcmd="$1"
+shift
+case "$subcmd" in
+  start|dev)
+    cmd_start "$@"
+    ;;
+  restart)
+    cmd_start --restart "$@"
+    ;;
+  stop)
+    stop_wireup_processes
+    ;;
+  status)
+    print_status
+    ;;
+  beta)
+    cmd_beta "$@"
+    ;;
+  help|-h|--help)
+    print_help
+    ;;
+  *)
+    if beta_bin="$(find_beta_launcher)"; then
+      exec "$beta_bin" "$subcmd" "$@"
+    fi
+    echo "Unknown command: $subcmd" >&2
+    echo "Run 'wireup help' for usage." >&2
+    exit 2
+    ;;
+esac

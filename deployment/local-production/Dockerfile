@@ -1,17 +1,18 @@
 # syntax=docker/dockerfile:1.7
 FROM node:22.15.0-bookworm-slim AS web-build
 WORKDIR /build
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
-COPY frontend/tsconfig*.json frontend/vite.config.ts frontend/index.html ./
-COPY frontend/src ./src
-COPY frontend/public ./public
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN cd frontend && npm ci
+COPY frontend ./frontend
 COPY vendor/velxio/frontend/src ./vendor/velxio/frontend/src
+COPY vendor/velxio/frontend/public/examples-thumbs ./vendor/velxio/frontend/public/examples-thumbs
+COPY backend/templates/velxio-examples.json ./backend/templates/velxio-examples.json
+WORKDIR /build/frontend
 RUN npm run build
 
 FROM caddy:2.10.0-alpine AS ingress
 COPY deployment/local-production/Caddyfile /etc/caddy/Caddyfile
-COPY --from=web-build /build/dist /srv
+COPY --from=web-build /build/frontend/dist /srv
 COPY vendor/velxio/LICENSE /srv/licenses/velxio-AGPL-3.0.txt
 COPY vendor/velxio/COMMERCIAL_LICENSE.md /srv/licenses/velxio-commercial.txt
 COPY vendor/VELXIO_PROVENANCE.md /srv/licenses/velxio-provenance.txt
@@ -28,7 +29,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/home/wireup \
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10001 wireup
+    && useradd --create-home --uid 10001 wireup \
+    && mkdir -p /app/data/wireup-projects \
+    && chown -R wireup:wireup /app/data
 # This reference build supports linux/amd64; verify the upstream archive digest before building.
 RUN test "$(dpkg --print-architecture)" = amd64 \
     && test -n "$ARDUINO_CLI_SHA256" \

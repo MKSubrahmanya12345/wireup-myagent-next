@@ -20,3 +20,6 @@ a47c38c6e2eb9f5028eda9585dce999ce02b8983a2cdf71c48cfb10a14ae25fe *qemu-riscv32-s
 0eecb2a34a5586c0e59110f77b9343b7b336e82fdb0e1a30e1dc1bab8a547e35 *qemu-xtensa-softmmu-esp_develop_9.2.2_20260417-x86_64-linux-gnu.tar.xz
 # qemu-esp_develop_9.2.2_20260417-src.tar.xz: 241965820 bytes
 66015182274b9fda7d3c7f19e8f160e6e23947217cc149c7aa97e1586dfc6198 *qemu-esp_develop_9.2.2_20260417-src.tar.xz
+
+# qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz: 16006136 bytes
+fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815 *qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz

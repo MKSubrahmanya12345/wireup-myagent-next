@@ -42,6 +42,8 @@ services:
       WIREUP_ACCESS_TOKEN_FILE: /run/secrets/wireup_access_token
       WIREUP_ALLOWED_ORIGINS: https://${WIREUP_DOMAIN}
       WIREUP_PUBLIC_HEALTH: 'true'
+      WIREUP_ALLOW_UNSANDBOXED_TERMINAL: '0'
+      WIREUP_PROJECTS_DIR: /app/data/wireup-projects
       WIREUP_MAX_BODY_BYTES: '600000'
       WIREUP_MAX_CONCURRENT_REQUESTS: ${WIREUP_MAX_CONCURRENT_REQUESTS:-4}
       WIREUP_BODY_TIMEOUT_SECONDS: '30'
@@ -49,6 +51,7 @@ services:
     expose: ['8000']
     volumes:
       - projects:/app/backend/data/hardware
+      - project_files:/app/data/wireup-projects
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=2147483648,mode=1777
     read_only: true
@@ -81,3 +84,4 @@ volumes:
   caddy_data: {}
   caddy_config: {}
   projects: {}
+  project_files: {}

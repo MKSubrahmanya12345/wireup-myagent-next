@@ -22,8 +22,6 @@ from backend.wireup.agent.mcp_tools import (
     INSTRUCTIONS,
     MCPRegistry,
     TOOL_DEFINITIONS,
-    error_payload,
-    success_payload,
 )
 
 router = APIRouter(prefix='/api/mcp', tags=['mcp'])
@@ -103,5 +101,7 @@ async def call(payload: MCPCall):
 
 @router.post('/reset', dependencies=[Depends(require_local_or_token)])
 async def reset(payload: MCPReset):
-    await registry.reset(payload.session_id)
+    from backend.wireup.agent.mcp_http import resolve_session_owner
+    owner_id = await resolve_session_owner(payload.session_id)
+    await registry.reset(payload.session_id, owner_id=owner_id)
     return {'ok': True, 'reset': payload.session_id or 'default'}

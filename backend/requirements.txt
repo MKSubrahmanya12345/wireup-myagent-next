@@ -3,6 +3,7 @@ uvicorn==0.54.0
 websockets>=14,<17
 python-dotenv==1.2.4
 httpx==0.28.1
+httpx2>=2.0.0  # Starlette TestClient requires this compatibility client in current releases.
 pytest==9.1.1
 requests==2.32.3
 

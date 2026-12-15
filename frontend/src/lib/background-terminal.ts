@@ -44,7 +44,9 @@ function buildMessage(projectId: string, prompt: string, cwd?: string): string {
   const request = prompt.trim()
   return [
     `You are working in WireUp project ${projectId}.`,
+    `Your WireUp project_id is exactly ${projectId}. Before any other WireUp tool, call wireup_select_project with project_id "${projectId}" unless wireup_status already shows that project as currentProject.`,
     cwd ? `Your project root is ${cwd}.` : 'Your project root is the directory this terminal opened in.',
+    'Never create a new WireUp project while this project is open. Edit the current project in place.',
     'Create and edit files ONLY inside this project root, in wireup-files, android-files or website-files.',
     'Never write to, read from, or assume paths in any other folder under wireup-projects.',
     'Use paths relative to this project root and ignore any earlier context that referred to another project.',

@@ -2,6 +2,7 @@ import asyncio
 import base64
 import binascii
 import os
+import re
 import tempfile
 import uuid
 from dataclasses import dataclass, field
@@ -14,6 +15,28 @@ from starlette.requests import HTTPConnection
 ROOT = Path(__file__).resolve().parents[3]
 OUTPUT_LIMIT = 256000
 SERIAL_INPUT_LIMIT = 4096
+
+# Classic ESP32 GPIO writes are not exposed over a chardev or monitor push
+# channel in the official Espressif QEMU build. Its generic MMIO write trace is
+# the stable, supported observation point: every guest register write arrives on
+# stderr tagged with the peripheral name. Replaying the output/enable registers
+# gives real firmware pin levels without patching QEMU.
+GPIO_BASE = 0x3FF44000
+GPIO_PINS = 40
+# GPIO6-11 are connected to the integrated SPI flash on every classic module.
+GPIO_FLASH_MASK = 0xFC0
+GPIO_REGISTERS = {
+    0x04: ('out', 0, 'assign'), 0x08: ('out', 0, 'set'), 0x0C: ('out', 0, 'clear'),
+    0x10: ('out', 1, 'assign'), 0x14: ('out', 1, 'set'), 0x18: ('out', 1, 'clear'),
+    0x20: ('enable', 0, 'assign'), 0x24: ('enable', 0, 'set'), 0x28: ('enable', 0, 'clear'),
+    0x2C: ('enable', 1, 'assign'), 0x30: ('enable', 1, 'set'), 0x34: ('enable', 1, 'clear'),
+}
+GPIO_WRITE_TRACE = re.compile(
+    rb"memory_region_ops_write .* addr 0x(?P<address>[0-9a-fA-F]+) "
+    rb"value 0x(?P<value>[0-9a-fA-F]+) size \d+ name 'esp32\.gpio'")
+TRACE_PREFIX = b'memory_region_ops_'
+GPIO_TRACE_OPTION = 'enable=memory_region_ops_write'
+STDERR_TAIL_LIMIT = 65536
 
 
 def fail(status, message):
@@ -47,10 +70,23 @@ def qemu_executable():
             return str(path.resolve())
         fail(503, 'WIREUP_QEMU_XTENSA does not point to a QEMU executable.')
     vendor = ROOT / 'vendor/qemu'
-    candidates = sorted(vendor.rglob('qemu-system-xtensa.exe')) if vendor.is_dir() else []
-    if candidates:
-        return str(candidates[0].resolve())
+    if vendor.is_dir():
+        # Prefer the native executable for this host, but keep accepting the
+        # Windows build so an operator-installed tree works unchanged.
+        for name in ('qemu-system-xtensa', 'qemu-system-xtensa.exe'):
+            candidates = sorted(vendor.rglob(name))
+            if candidates:
+                return str(candidates[0].resolve())
     fail(503, 'Native ESP32 QEMU is unavailable. Install pinned Espressif QEMU v9.2.2 in vendor/qemu or configure WIREUP_QEMU_XTENSA.')
+
+
+def qemu_data_dir(executable):
+    """Locate the firmware/ROM directory shipped next to a QEMU binary."""
+    binary_dir = Path(executable).resolve().parent
+    for candidate in (binary_dir.parent / 'share/qemu', binary_dir / 'share/qemu'):
+        if (candidate / 'esp32-v3-rom.bin').is_file():
+            return str(candidate)
+    return None
 
 
 def authorize(service, project_id, token, expected_revision, source_revision):
@@ -114,6 +150,9 @@ class Session:
     task: object = None
     serial: bytearray = field(default_factory=bytearray)
     stderr: bytearray = field(default_factory=bytearray)
+    stderr_tail: bytearray = field(default_factory=bytearray)
+    gpio_out: list = field(default_factory=lambda: [0, 0])
+    gpio_enable: list = field(default_factory=lambda: [0, 0])
     serial_offset: int = 0
     stderr_offset: int = 0
     status: str = 'starting'
@@ -140,17 +179,75 @@ class NativeESP32:
     async def _drain(self, session, stream, name):
         buffer = getattr(session, name)
         while chunk := await stream.read(8192):
-            buffer.extend(chunk)
-            excess = max(0, len(buffer) - self.output_limit)
-            if excess:
-                del buffer[:excess]
-                key = name + '_offset'
-                setattr(session, key, getattr(session, key) + excess)
+            if name == 'stderr':
+                self._consume_stderr(session, chunk)
+            else:
+                buffer.extend(chunk)
+            self._trim(session, name)
             if name == 'serial' and any(marker in buffer for marker in (b'Guru Meditation', b'Cache disabled but cached memory region accessed')):
                 session.status = 'error'
                 session.error = 'The actual ESP32 guest firmware panicked during execution. This image is not verified compatible with the installed QEMU runtime. See UART output.'
                 await self._terminate(session.process)
                 return
+        if name == 'stderr' and session.stderr_tail:
+            # QEMU writes line-buffered diagnostics, but flush a trailing
+            # fragment so the final error is never lost when the process exits.
+            self._stderr_line(session, bytes(session.stderr_tail))
+            session.stderr_tail.clear()
+            self._trim(session, name)
+
+    def _trim(self, session, name):
+        buffer = getattr(session, name)
+        excess = max(0, len(buffer) - self.output_limit)
+        if excess:
+            del buffer[:excess]
+            key = name + '_offset'
+            setattr(session, key, getattr(session, key) + excess)
+
+    @staticmethod
+    def _apply_gpio_write(session, address, value):
+        register = GPIO_REGISTERS.get(address - GPIO_BASE)
+        if register is None:
+            return
+        name, index, action = register
+        value &= 0xffffffff
+        state = session.gpio_out if name == 'out' else session.gpio_enable
+        if action == 'assign':
+            state[index] = value
+        elif action == 'set':
+            state[index] = state[index] | value
+        else:
+            state[index] = state[index] & ~value & 0xffffffff
+
+    def _consume_stderr(self, session, chunk):
+        # Trace output arrives line-buffered but a chunk can split a line; hold
+        # the unfinished tail until its newline arrives. Non-trace stderr is the
+        # only text retained for the diagnostics panel.
+        data = session.stderr_tail + chunk
+        lines = data.split(b'\n')
+        session.stderr_tail = bytearray(lines.pop())
+        for line in lines:
+            self._stderr_line(session, line + b'\n')
+        if len(session.stderr_tail) > STDERR_TAIL_LIMIT:
+            self._stderr_line(session, bytes(session.stderr_tail))
+            session.stderr_tail.clear()
+
+    def _stderr_line(self, session, line):
+        match = GPIO_WRITE_TRACE.search(line)
+        if match:
+            self._apply_gpio_write(session, int(match['address'], 16), int(match['value'], 16))
+            return
+        if TRACE_PREFIX in line:
+            return
+        session.stderr.extend(line)
+
+    @staticmethod
+    def _gpio_levels(session):
+        output = (session.gpio_out[0] & 0xffffffff) | ((session.gpio_out[1] & 0xffffffff) << 32)
+        enabled = (session.gpio_enable[0] & 0xffffffff) | ((session.gpio_enable[1] & 0xffffffff) << 32)
+        enabled &= ((1 << GPIO_PINS) - 1) & ~GPIO_FLASH_MASK
+        return [{'pin': pin, 'state': 1 if output >> pin & 1 else 0}
+                for pin in range(GPIO_PINS) if enabled >> pin & 1]
 
     async def _terminate(self, process):
         if process.returncode is not None:
@@ -217,8 +314,8 @@ class NativeESP32:
                 'serial_truncated': offset > 0 if cursor is None else requested < offset,
                 'stderr': bytes(session.stderr).decode('utf-8', errors='replace'),
                 'stderr_truncated': session.stderr_offset > 0, 'error': session.error,
-                'gpio_available': False, 'gpio': {},
-                'simulation_scope': 'Native classic ESP32 CPU and UART0 only; GPIO, sensor buses and networking are not bridged.'}
+                'gpio_available': True, 'gpio': self._gpio_levels(session),
+                'simulation_scope': 'Native classic ESP32 CPU, UART0 and output GPIO pin levels; sensor buses, analog inputs and networking are not bridged.'}
 
     async def run(self, service, project_id, payload):
         from backend.wireup.hardware.board_flash import current_artifact
@@ -241,10 +338,16 @@ class NativeESP32:
             try:
                 (Path(directory.name) / 'flash.bin').write_bytes(binary)
                 # A fixed relative drive filename avoids QEMU comma-option parsing of host paths.
+                arguments = [executable, '-machine', 'esp32', '-display', 'none', '-serial', 'stdio',
+                             '-monitor', 'none', '-nic', 'none', '-trace', GPIO_TRACE_OPTION]
+                data_dir = qemu_data_dir(executable)
+                if data_dir:
+                    # Bundled binaries may sit beside, rather than inside, the
+                    # upstream share/qemu tree that holds the ESP32 boot ROMs.
+                    arguments += ['-L', data_dir]
+                arguments += ['-drive', 'file=flash.bin,if=mtd,format=raw']
                 spawn = asyncio.create_task(asyncio.create_subprocess_exec(
-                    executable, '-machine', 'esp32', '-display', 'none', '-serial', 'stdio',
-                    '-monitor', 'none', '-nic', 'none', '-drive', 'file=flash.bin,if=mtd,format=raw',
-                    cwd=directory.name, stdin=asyncio.subprocess.PIPE,
+                    *arguments, cwd=directory.name, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 ))
                 try:
@@ -345,7 +448,7 @@ class NativeESP32:
                 fail(502, 'QEMU UART input is closed.')
             except TimeoutError:
                 fail(504, 'QEMU UART input timed out.')
-            return {'project_id': project_id, 'run_id': session.run_id, 'bytes_written': len(data), 'gpio_available': False}
+            return {'project_id': project_id, 'run_id': session.run_id, 'bytes_written': len(data), 'gpio_available': True}
 
     async def close(self):
         async with self.lock:

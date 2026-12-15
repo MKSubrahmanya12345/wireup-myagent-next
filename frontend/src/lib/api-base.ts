@@ -11,16 +11,25 @@ export const DESKTOP_CLOUD_API_BASE_URL = import.meta.env.VITE_DESKTOP_BUILD ===
 //     port 4097, which Electron starts beside the local backend;
 //   - a hosted build talks to the agent on its own origin;
 //   - browser dev keeps the hosted default unless configured.
+function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false
+  const w = window as any
+  if (w.Capacitor?.isNativePlatform?.()) return true
+  // Capacitor Android defaults to https://localhost with no port; desktop uses a random loopback port.
+  return window.location.protocol === 'https:' && window.location.hostname === 'localhost' && !window.location.port
+}
+
 function resolveAgentBase(): string {
   const configured = (import.meta.env.VITE_AGENT_BASE_URL ?? '').trim().replace(/\/+$/, '')
   if (configured) return configured
   if (typeof window !== 'undefined') {
     const { hostname, origin } = window.location
     // Desktop (and browser dev) runs the local agent beside the local backend.
-    if (hostname === '127.0.0.1' || hostname === 'localhost') {
+    // Capacitor apps are also localhost but have no local agent; use the hosted agent.
+    if ((hostname === '127.0.0.1' || hostname === 'localhost') && !isCapacitorNative()) {
       return 'http://127.0.0.1:4097'
     }
-    if (import.meta.env.PROD) return origin
+    if (import.meta.env.PROD && !isCapacitorNative()) return origin
   }
   return 'https://wireup-agent.onrender.com'
 }

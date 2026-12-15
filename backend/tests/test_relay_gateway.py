@@ -7,6 +7,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+pytest.importorskip('relay', reason='legacy relay service is not part of the current local LangGraph-agent product')
+
 from relay.app import create_app
 from relay.catalog import FreeModel
 from relay.failover import RelayEngine

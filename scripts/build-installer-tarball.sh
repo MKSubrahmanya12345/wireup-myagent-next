@@ -101,6 +101,14 @@ qemu_bin="${WIREUP_QEMU_XTENSA:-$(command -v qemu-system-xtensa || true)}"
 if [[ -n "$qemu_bin" && -e "$qemu_bin" ]]; then
   cp -L "$qemu_bin" "$WORK/payload/qemu/qemu-system-xtensa"
   chmod 0755 "$WORK/payload/qemu/qemu-system-xtensa"
+  # The official QEMU loads the ESP32 boot ROM from <prefix>/share/qemu, so a
+  # binary-only bundle boots to "rom: failed to load" on a clean machine.
+  qemu_prefix="$(cd "$(dirname "$(readlink -f "$qemu_bin")")/.." && pwd)"
+  if [[ -d "$qemu_prefix/share/qemu" ]]; then
+    cp -a "$qemu_prefix/share/qemu" "$WORK/payload/qemu/share/qemu"
+  else
+    warn 'qemu share/qemu ROM directory not found; bundling the binary without ESP32 boot ROMs.'
+  fi
 else
   warn 'qemu-system-xtensa not found; classic ESP32 simulation will use the user-installed package.'
 fi

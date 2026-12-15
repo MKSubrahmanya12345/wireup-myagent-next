@@ -1,6 +1,7 @@
 import asyncio
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import HTTPException
@@ -74,7 +75,9 @@ def test_stray_legacy_folder_is_not_copied_into_a_new_project(tmp_path: Path):
     config = json.loads((projects_root / project['id'] / 'opencode.jsonc').read_text(encoding='utf-8'))
     assert project['id'] in config['instructions'][0]
     assert str(projects_root / project['id']) in config['instructions'][0]
-    assert config['mcp']['servers']['wireup']['url'] == 'http://127.0.0.1:8000/api/mcp/http'
+    mcp_url = config['mcp']['servers']['wireup']['url']
+    assert urlsplit(mcp_url).path == '/api/mcp/http'
+    assert parse_qs(urlsplit(mcp_url).query) == {'project_id': [project['id']]}
 
 
 def test_generated_opencode_config_defines_scope_limited_v2_subagents(tmp_path: Path):

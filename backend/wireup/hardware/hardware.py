@@ -18,7 +18,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import (
     APIRouter,
@@ -43,6 +43,16 @@ from backend.wireup.firmware.firmware_config import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def _require_host_terminal_enabled():
+    """Host shells are local-dev only unless a trusted operator opts in."""
+    from backend.wireup.hardware.terminal_pty import host_terminal_disabled_reason
+    reason = host_terminal_disabled_reason()
+    if reason:
+        raise HTTPException(status_code=503, detail=reason)
+
+
 DEFAULT_SOURCE = '''void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
 }
@@ -116,9 +126,9 @@ for board_id, name, target, chip, bootloader_offset in [
                    'format': 'bin', 'runtime': 'esp-emu-wasm' if chip in ('esp32c3', 'esp32s3') else 'qemu',
                    'tagName': 'wokwi-' + board_id, 'chip': chip, 'bootloader_offset': bootloader_offset,
                    'flash_size_bytes': 4 * 1024 * 1024, 'compile_timeout_seconds': 600,
-                   'wifi': False, 'bluetooth': False,
-                   'simulation_scope': 'Official Espressif WASM CPU, UART0 and sampled external GPIO; no connected sensor buses or real networking' if chip in ('esp32c3', 'esp32s3') else ('Native/remote QEMU emulation with serial UART; GPIO observation not supported' if has_esp32_qemu else None),
-                   'unavailable_reason': None if (is_classic_esp32 and has_esp32_qemu) else ('Classic ESP32 requires the compatible patched native Velxio QEMU runtime; the official WASM emulator does not support this chip.' if chip == 'esp32' else None)})
+                   'wifi': True, 'bluetooth': True,
+                   'simulation_scope': 'Official Espressif WASM CPU, UART0 and sampled external GPIO/Wi-Fi network bridge (real network bridge available on Linux); sensor buses and analog inputs are not bridged' if chip in ('esp32c3', 'esp32s3') else ('Native QEMU classic ESP32 CPU, UART0 and output GPIO pin levels; sensor buses, analog inputs and Wi-Fi networking are not bridged' if has_esp32_qemu else None),
+                   'unavailable_reason': None if (is_classic_esp32 and has_esp32_qemu) else ('Classic ESP32 requires the bundled native ESP32 QEMU runtime (or WIREUP_QEMU_XTENSA / REMOTE_SIMULATION_URL); the browser WASM emulator does not support this chip.' if chip == 'esp32' else None)})
 for model in (3, 4, 5):
     BOARDS.append({'id': f'raspberry-pi-{model}', 'name': f'Raspberry Pi {model}', 'fqbn': None,
                    'compile': False, 'simulation': 'unavailable', 'format': None, 'runtime': 'qemu-linux',
@@ -620,7 +630,7 @@ class ComponentCatalog:
 
 
 class ArduinoCompiler:
-    def __init__(self, executable=None, timeout=None, output_limit=256000):
+    def __init__(self, executable=None, timeout=None, output_limit=256000, *, search_bundled_paths=True):
         candidates = []
         if executable:
             candidates.append(executable)
@@ -628,12 +638,14 @@ class ArduinoCompiler:
         if env_path:
             candidates.append(env_path)
         candidates.append(shutil.which('arduino-cli'))
-        # Common Render / local locations
-        candidates.extend([
-            '/opt/render/project/src/bin/arduino-cli',
-            str(Path(__file__).resolve().parents[4] / 'bin' / 'arduino-cli'),
-            str(Path.cwd() / 'bin' / 'arduino-cli'),
-        ])
+        # Bundled and project-local paths are convenient in the app, but tests
+        # and explicitly isolated callers can disable these implicit fallbacks.
+        if search_bundled_paths:
+            candidates.extend([
+                '/opt/render/project/src/bin/arduino-cli',
+                str(Path(__file__).resolve().parents[4] / 'bin' / 'arduino-cli'),
+                str(Path.cwd() / 'bin' / 'arduino-cli'),
+            ])
         resolved = None
         for candidate in candidates:
             if candidate and Path(candidate).is_file():
@@ -1198,14 +1210,23 @@ class HardwareService:
         project_id = identifier(project['id'])
         root = self._project_root(project_id)
         timeouts = {'startup': 45000, 'catalog': 30000, 'execution': 600000}
+        base_url = os.getenv('WIREUP_MCP_URL', '').strip() or 'http://127.0.0.1:8000/api/mcp/http'
+        # OpenCode's MCP session id is its own `ses_...` id, not this project's
+        # canvas conversation, so the runtime cannot infer the project from it.
+        # Pin every tool call from this terminal to the project that generated
+        # the config, otherwise a fresh runtime treats the first prompt as an
+        # unbound session and create_project makes a second project.
+        separator = '&' if '?' in base_url else '?'
+        headers = {'X-WireUp-Project': project_id}
+        if os.getenv('WIREUP_MCP_TOKEN', '').strip():
+            headers['Authorization'] = 'Bearer {env:WIREUP_MCP_TOKEN}'
         server = {
             'type': 'remote',
-            'url': os.getenv('WIREUP_MCP_URL', '').strip() or 'http://127.0.0.1:8000/api/mcp/http',
+            'url': f'{base_url}{separator}project_id={quote(project_id)}',
+            'headers': headers,
             'oauth': False,
             'timeout': dict(timeouts),
         }
-        if os.getenv('WIREUP_MCP_TOKEN', '').strip():
-            server['headers'] = {'Authorization': 'Bearer {env:WIREUP_MCP_TOKEN}'}
 
         def rule(action, effect, resource='*'):
             return {'action': action, 'resource': resource, 'effect': effect}
@@ -1234,7 +1255,7 @@ class HardwareService:
         code_denied_mcp = (
             'create_project', 'select_project', 'install_library', 'uninstall_library',
             'set_project_libraries', 'add_component', 'set_board', 'remove_component',
-            'modify_component', 'connect_wire', 'remove_wire', 'wire_circuit',
+            'modify_component', 'connect_wire', 'remove_wire', 'wire_circuit', 'build_scene',
             'generate_firmware', 'edit_firmware', 'compile_firmware',
             'run_simulation', 'stop_simulation', 'set_component_input', 'send_serial',
             'run_testbench', 'write_software_file', 'edit_software_file',
@@ -1318,6 +1339,7 @@ class HardwareService:
                 f'WireUp project {project_id}. Project root: {root}.',
                 f'All files for this project live under {root} in wireup-files, android-files and website-files. Edit files only inside this root.',
                 'Use wireup_* MCP tools from the WireUp MCP server for board, components, wiring, firmware, compilation, simulation, serial output and verification against the live WireUp backend.',
+                'For a new circuit build, think the whole build through once, then call wireup_build_scene with the board, every component, every wire and the complete firmware source. That single call places the canvas and code together so the Studio can animate them concurrently. Use add_components / wire_circuit / edit_firmware only for later edits.',
                 'Do not use the old ../wireup checkout or the wireup-myagent MCP bridge. This project config is the only WireUp config to trust.',
                 'Before doing any work, first talk with me and keep clarifying until you have completely understood the basic first step of my request. Do not implement anything until that step is clear. Then begin with only that first step.',
                 'You are the build agent. Launch the canvas, code and verify subagents in parallel through the subagent/task tool when their scopes are independent: canvas owns circuit/canvas mutations, code owns file edits under the three project directories, verify owns compile/simulate/serial/preflight. Keep circuit mutations serialized through canvas; never let two agents mutate the same revision.',
@@ -1560,6 +1582,11 @@ class HardwareService:
         with self.lock:
             return public(self._sync_project_source(self._load(project_id)))
 
+    def get_project_summary(self, project_id):
+        with self.lock:
+            project = self._load(project_id)
+            return {key: project[key] for key in ('id', 'name', 'board', 'revision', 'created_at', 'updated_at') if key in project}
+
     def list_projects(self):
         with self.lock:
             projects = []
@@ -1689,6 +1716,71 @@ class HardwareService:
             fail(400, 'Unknown component pin or unavailable pin layout.')
         return {'component': endpoint['component'], 'pin': pin}
 
+    def _normalize_component_type(self, raw_type):
+        if not isinstance(raw_type, str):
+            return raw_type
+        return BOARD_ALIASES.get(raw_type.removeprefix('wokwi-'), raw_type.removeprefix('wokwi-'))
+
+    def _apply_board_in_place(self, project, kind, placement=None, *, require_unwired=False, allow_same=False):
+        kind = self._normalize_component_type(kind)
+        if kind not in BOARD_CONFIG:
+            fail(400, 'Unknown board. Choose one from the hardware catalog.')
+        previous = project['board']
+        if kind == previous:
+            if allow_same:
+                return []
+            fail(409, 'This project already uses that board.')
+        if require_unwired and any(wire['from']['component'] == 'board' or wire['to']['component'] == 'board' for wire in project['wires']):
+            fail(409, 'Remove wires attached to the current board before replacing the microcontroller.')
+        available = set(self.catalog.components.get(kind, {}).get('pins', []))
+        dropped, kept = [], []
+        for wire in project['wires']:
+            missing = [end['pin'] for end in (wire['from'], wire['to'])
+                       if end['component'] == 'board' and end['pin'] not in available]
+            if missing:
+                dropped.append({'id': wire['id'], 'pins': missing})
+            else:
+                kept.append(wire)
+        project['wires'] = kept
+        board = next((part for part in project['components'] if part['id'] == 'board'), None)
+        if board is None:
+            board = {'id': 'board', 'type': kind, 'x': 120, 'y': 100, 'rotation': 0, 'properties': {}}
+            project['components'].append(board)
+        board.update(type=kind, properties={}, **(placement or {}))
+        project['board'] = kind
+        if (not project['firmware']['source']
+                or project['firmware']['source'] == DEFAULT_BOARD_SOURCES.get(previous, DEFAULT_SOURCE)):
+            project['firmware']['source'] = (
+                '' if kind.startswith('raspberry-pi-') else DEFAULT_BOARD_SOURCES.get(kind, DEFAULT_SOURCE)
+            )
+            project['firmware']['filename'] = 'main.py' if kind.startswith('raspberry-pi-') else 'sketch.ino'
+            project['firmware']['revision'] += 1
+        return dropped
+
+    def _build_component_entry(self, item, existing_ids, placement_index):
+        if not isinstance(item, dict):
+            fail(400, 'Component entry must be an object.')
+        kind = self._normalize_component_type(item.get('type'))
+        if not isinstance(kind, str) or kind not in self.catalog.components:
+            fail(400, f'Unknown component type: {item.get("type")!r}.')
+        if self.catalog.components[kind].get('category') == 'boards' or kind in BOARD_CONFIG:
+            return None, kind
+        component_id = identifier(item.get('id', uuid.uuid4().hex))
+        if component_id in existing_ids:
+            fail(409, f'Component identifier already exists: {component_id}')
+        existing_ids.add(component_id)
+        properties = copy.deepcopy(self.catalog.components[kind].get('defaultValues', {}))
+        properties.update(self._properties(kind, item.get('properties', {})))
+        entry = {
+            'id': component_id,
+            'type': kind,
+            'x': numeric(item.get('x', 380 + (placement_index % 3) * 180)),
+            'y': numeric(item.get('y', 100 + (placement_index // 3) * 140)),
+            'rotation': numeric(item.get('rotation', 0)),
+            'properties': properties,
+        }
+        return entry, kind
+
     def _mutate(self, project_id, name, args):
         with self.lock:
             project = self._sync_project_source(self._load(project_id))
@@ -1702,39 +1794,8 @@ class HardwareService:
                 # new layout are kept; the rest are reported in dropped_wires
                 # instead of silently vanishing. Never create a new project for
                 # a board change: that loses the runtime attachment and history.
-                kind = args.get('board')
-                if isinstance(kind, str):
-                    kind = BOARD_ALIASES.get(kind.removeprefix('wokwi-'), kind.removeprefix('wokwi-'))
-                if kind not in BOARD_CONFIG:
-                    fail(400, 'Unknown board. Choose one from the hardware catalog.')
-                previous = project['board']
-                if kind == previous:
-                    fail(409, 'This project already uses that board.')
-                available = set(self.catalog.components.get(kind, {}).get('pins', []))
-                dropped, kept = [], []
-                for wire in project['wires']:
-                    missing = [end['pin'] for end in (wire['from'], wire['to'])
-                               if end['component'] == 'board' and end['pin'] not in available]
-                    if missing:
-                        dropped.append({'id': wire['id'], 'pins': missing})
-                    else:
-                        kept.append(wire)
-                project['wires'] = kept
                 placement = {key: numeric(args[key]) for key in ('x', 'y', 'rotation') if key in args}
-                board = next((part for part in project['components'] if part['id'] == 'board'), None)
-                if board is None:
-                    board = {'id': 'board', 'type': kind, 'x': 120, 'y': 100,
-                             'rotation': 0, 'properties': {}}
-                    project['components'].append(board)
-                board.update(type=kind, properties={}, **placement)
-                project['board'] = kind
-                if (not project['firmware']['source']
-                        or project['firmware']['source'] == DEFAULT_BOARD_SOURCES.get(previous, DEFAULT_SOURCE)):
-                    project['firmware']['source'] = (
-                        '' if kind.startswith('raspberry-pi-') else DEFAULT_BOARD_SOURCES.get(kind, DEFAULT_SOURCE)
-                    )
-                    project['firmware']['filename'] = 'main.py' if kind.startswith('raspberry-pi-') else 'sketch.ino'
-                    project['firmware']['revision'] += 1
+                dropped = self._apply_board_in_place(project, args.get('board'), placement)
                 project['_undo'] = (project['_undo'] + [snapshot])[-50:]
                 project['revision'] += 1
                 if project['compiler']:
@@ -1749,29 +1810,14 @@ class HardwareService:
                 self._save(project)
                 return {**public(project), 'dropped_wires': dropped}
             if name == 'add_component':
-                kind = args.get('type')
-                if isinstance(kind, str):
-                    kind = BOARD_ALIASES.get(kind.removeprefix('wokwi-'), kind.removeprefix('wokwi-'))
+                kind = self._normalize_component_type(args.get('type'))
                 if not isinstance(kind, str) or kind not in self.catalog.components:
                     fail(400, 'Unknown component type.')
                 if self.catalog.components[kind].get('category') == 'boards' or kind in BOARD_CONFIG:
                     if kind not in BOARD_CONFIG:
                         fail(400, 'This board is not available for placement. Select a board from the hardware catalog.')
-                    board = next((part for part in project['components'] if part['id'] == 'board'), None)
-                    if board is None:
-                        board = {'id': 'board', 'type': kind, 'x': numeric(args.get('x', 120)), 'y': numeric(args.get('y', 100)), 'rotation': numeric(args.get('rotation', 0)), 'properties': {}}
-                        project['components'].append(board)
-                    if kind == project['board']:
-                        fail(409, 'This microcontroller is already placed in the project.')
-                    if any(wire['from']['component'] == 'board' or wire['to']['component'] == 'board' for wire in project['wires']):
-                        fail(409, 'Remove wires attached to the current board before replacing the microcontroller.')
-                    if not project['firmware']['source'] or project['firmware']['source'] == DEFAULT_BOARD_SOURCES.get(project['board'], DEFAULT_SOURCE):
-                        project['firmware']['source'] = '' if kind.startswith('raspberry-pi-') else DEFAULT_BOARD_SOURCES.get(kind, DEFAULT_SOURCE)
-                        project['firmware']['filename'] = 'main.py' if kind.startswith('raspberry-pi-') else 'sketch.ino'
                     placement = {key: numeric(args[key]) for key in ('x', 'y', 'rotation') if key in args}
-                    board.update(type=kind, properties={}, **placement)
-                    project['board'] = kind
-                    project['firmware']['revision'] += 1
+                    self._apply_board_in_place(project, kind, placement, require_unwired=True)
                     project['_undo'] = (project['_undo'] + [snapshot])[-50:]
                     project['revision'] += 1
                     if project['compiler']:
@@ -1783,15 +1829,52 @@ class HardwareService:
                     return public(project)
                 if len(project['components']) >= 200:
                     fail(400, 'Project component limit reached.')
-                component_id = identifier(args.get('id', uuid.uuid4().hex))
-                if any(item['id'] == component_id for item in project['components']):
-                    fail(409, 'Component identifier already exists.')
-                properties = copy.deepcopy(self.catalog.components[kind].get('defaultValues', {}))
-                properties.update(self._properties(kind, args.get('properties', {})))
-                placement_index = max(0, len(project['components']) - 1)
-                project['components'].append({'id': component_id, 'type': kind, 'x': numeric(args.get('x', 380 + (placement_index % 3) * 180)),
-                                               'y': numeric(args.get('y', 100 + (placement_index // 3) * 140)), 'rotation': numeric(args.get('rotation', 0)),
-                                               'properties': properties})
+                existing_ids = {item['id'] for item in project['components']}
+                entry, _ = self._build_component_entry(args, existing_ids, max(0, len(project['components']) - 1))
+                project['components'].append(entry)
+            elif name == 'add_components':
+                items = args.get('components')
+                if not isinstance(items, list) or not 1 <= len(items) <= 100:
+                    fail(400, 'Components batch must contain 1 to 100 items.')
+                existing_ids = {item['id'] for item in project['components']}
+                board_request = args.get('board')
+                board_placement = None
+                staged_entries = []
+                placement_offset = max(0, len(project['components']) - 1)
+                for item in items:
+                    entry, kind = self._build_component_entry(item, existing_ids, placement_offset + len(staged_entries))
+                    if entry is None:
+                        if kind not in BOARD_CONFIG:
+                            fail(400, f'This board is not available for placement: {kind}')
+                        if board_request is not None and self._normalize_component_type(board_request) != kind:
+                            fail(400, 'Conflicting board specifications in add_components.')
+                        board_request = kind
+                        board_placement = {key: numeric(item[key]) for key in ('x', 'y', 'rotation') if key in item}
+                    else:
+                        staged_entries.append(entry)
+                if len(project['components']) + len(staged_entries) > 200:
+                    fail(400, 'Project component limit reached.')
+                dropped_wires = []
+                if board_request is not None:
+                    dropped_wires = self._apply_board_in_place(project, board_request, board_placement, allow_same=True)
+                project['components'].extend(staged_entries)
+                project['_undo'] = (project['_undo'] + [snapshot])[-50:]
+                project['revision'] += 1
+                if project['compiler']:
+                    project['compiler']['stale'] = True
+                project['updated_at'] = now()
+                project['history'] = (project['history'] + [
+                    {'revision': project['revision'], 'operation': 'add_components', 'timestamp': project['updated_at']}
+                ])[-200:]
+                if (project['firmware'].get('source') != snapshot['firmware'].get('source')
+                        or project['firmware'].get('filename') != snapshot['firmware'].get('filename')):
+                    self._write_project_source(project, project['firmware']['source'])
+                self._save(project)
+                return {
+                    **public(project),
+                    'added': [entry['id'] for entry in staged_entries],
+                    'dropped_wires': dropped_wires,
+                }
             elif name in ('remove_component', 'modify_component'):
                 component = self._component(project, args.get('id'))
                 if name == 'remove_component':
@@ -1925,7 +2008,7 @@ class HardwareService:
         if len(encoded) > 200000:
             fail(400, 'Command arguments are too large.')
         if name not in TOOLS and name not in (
-            'undo', 'wire_circuit', 'validate_circuit', 'set_libraries',
+            'undo', 'add_components', 'wire_circuit', 'validate_circuit', 'set_libraries',
             'set_component_input', 'send_serial', 'run_testbench',
         ):
             fail(400, 'Unknown hardware command.')
@@ -2641,6 +2724,17 @@ def create_router(hardware_service):
         """Authorize a project-file request without depending on the public copy."""
         return await _project_for_firmware_config(project_id, user_id)
 
+    async def _terminal_session(project_id, session_id, user_id):
+        _require_host_terminal_enabled()
+        await _project_file_access(project_id, user_id)
+        from backend.wireup.hardware.terminal_pty import get_session
+        session = get_session(session_id)
+        if session is None or not session.belongs_to(project_id, user_id):
+            # Hide both non-existent sessions and sessions belonging to another
+            # project or account.
+            raise HTTPException(404, 'Terminal session not found.')
+        return session
+
     @api.get('/project/{project_id}/files')
     async def list_project_files(
         project_id: str,
@@ -2695,13 +2789,13 @@ def create_router(hardware_service):
         project_id: str,
         current_user=Depends(get_current_user_optional),
     ):
+        _require_host_terminal_enabled()
         user_id = str(current_user.id) if current_user else None
         await _project_file_access(project_id, user_id)
         from backend.wireup.hardware.terminal_pty import create_session
         cwd = str(hardware_service._project_root(project_id))
-        import os
         os.makedirs(cwd, exist_ok=True)
-        session = await asyncio.to_thread(create_session, cwd)
+        session = await asyncio.to_thread(create_session, cwd, project_id, user_id)
         return {'session': session.id, 'cwd': cwd}
 
     @api.get('/project/{project_id}/terminal/{session_id}/output')
@@ -2710,10 +2804,8 @@ def create_router(hardware_service):
         session_id: str,
         current_user=Depends(get_current_user_optional),
     ):
-        from backend.wireup.hardware.terminal_pty import get_session
-        session = get_session(session_id)
-        if session is None:
-            raise HTTPException(404, 'Terminal session not found.')
+        user_id = str(current_user.id) if current_user else None
+        session = await _terminal_session(project_id, session_id, user_id)
         data = await asyncio.to_thread(session.read)
         import base64
         return {'data': base64.b64encode(data).decode('ascii')}
@@ -2725,10 +2817,8 @@ def create_router(hardware_service):
         payload: dict,
         current_user=Depends(get_current_user_optional),
     ):
-        from backend.wireup.hardware.terminal_pty import get_session
-        session = get_session(session_id)
-        if session is None:
-            raise HTTPException(404, 'Terminal session not found.')
+        user_id = str(current_user.id) if current_user else None
+        session = await _terminal_session(project_id, session_id, user_id)
         raw = payload.get('data', '')
         import base64
         try:
@@ -2745,10 +2835,8 @@ def create_router(hardware_service):
         payload: dict,
         current_user=Depends(get_current_user_optional),
     ):
-        from backend.wireup.hardware.terminal_pty import get_session
-        session = get_session(session_id)
-        if session is None:
-            raise HTTPException(404, 'Terminal session not found.')
+        user_id = str(current_user.id) if current_user else None
+        session = await _terminal_session(project_id, session_id, user_id)
         rows = max(1, min(200, int(payload.get('rows', 24))))
         cols = max(20, min(400, int(payload.get('cols', 80))))
         await asyncio.to_thread(session.resize, rows, cols)
@@ -2760,6 +2848,8 @@ def create_router(hardware_service):
         session_id: str,
         current_user=Depends(get_current_user_optional),
     ):
+        user_id = str(current_user.id) if current_user else None
+        await _terminal_session(project_id, session_id, user_id)
         from backend.wireup.hardware.terminal_pty import drop_session
         dropped = await asyncio.to_thread(drop_session, session_id)
         return {'ok': dropped}

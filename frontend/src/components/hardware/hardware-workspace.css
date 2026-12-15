@@ -255,3 +255,11 @@
 .hw-terminal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;padding:4px 9px;border-bottom:1px solid light-dark(#eaebec,#29292a);background:light-dark(#fefeff,#121213);color:var(--hw-muted);font-size:9px;white-space:nowrap;overflow:hidden}
 .hw-terminal-head code{color:var(--hw-accent);font:9px Consolas,monospace;overflow:hidden;text-overflow:ellipsis}
 .hw-terminal-shell .hw-simple-terminal{flex:1;min-height:0}
+/* Agent build pacing: parts land one after another, then wires draw. */
+.hw-canvas-part.is-entering{animation:hw-part-enter .46s cubic-bezier(.2,.9,.25,1.2) both}
+.hw-canvas-part.is-entering::after{content:"";position:absolute;inset:-5px;border-radius:7px;border:1px solid color-mix(in srgb,var(--hw-accent) 55%,transparent);box-shadow:0 0 18px color-mix(in srgb,var(--hw-accent) 30%,transparent);pointer-events:none;animation:hw-part-ping .75s ease-out both}
+.hw-wires path.hw-wire-line.is-entering{stroke-dasharray:1;stroke-dashoffset:1;animation:hw-wire-draw .55s cubic-bezier(.35,0,.25,1) forwards}
+@keyframes hw-part-enter{from{opacity:0;translate:0 8px;scale:.88}60%{opacity:1}to{opacity:1;translate:0 0;scale:1}}
+@keyframes hw-part-ping{from{opacity:.9;scale:.96}to{opacity:0;scale:1.06}}
+@keyframes hw-wire-draw{to{stroke-dashoffset:0}}
+@media(prefers-reduced-motion:reduce){.hw-canvas-part.is-entering,.hw-canvas-part.is-entering::after,.hw-wires path.hw-wire-line.is-entering{animation:none!important}.hw-wires path.hw-wire-line.is-entering{stroke-dasharray:none;stroke-dashoffset:0}}

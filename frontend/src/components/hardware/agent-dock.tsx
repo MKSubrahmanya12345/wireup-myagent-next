@@ -74,6 +74,8 @@ const TOOL_LABELS: Record<string, string> = {
   wireup_get_example_reference: 'Reading reference design',
   wireup_search_example_requirements: 'Searching reference designs',
   wireup_add_component: 'Adding component',
+  wireup_add_components: 'Adding components',
+  wireup_build_scene: 'Building circuit and code',
   wireup_modify_component: 'Updating component',
   wireup_remove_component: 'Removing component',
   wireup_set_board: 'Setting board',
@@ -172,6 +174,7 @@ function toolLabel(raw: string): string {
 
 function toolIcon(name: string): LucideIcon {
   if (name === 'subagent' || name === 'task') return Bot
+  if (/build_scene/.test(name)) return Sparkles
   if (/question/.test(name)) return MessageCircleQuestion
   if (/todo/.test(name)) return ListTodo
   if (/wire|connect/.test(name)) return Cable
@@ -678,7 +681,10 @@ export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) 
     setItems(current => current.map(item => item.id === id && item.kind === 'tool'
       ? { ...item, phase, endedAt, result: result ?? item.result }
       : item))
-    if (phase === 'done' && projectId && name.startsWith('wireup_') && !READ_ONLY_TOOL.test(name)) {
+    if (phase === 'done' && projectId && (
+      /^(write|edit|patch|apply_patch|multiedit)$/.test(name)
+      || (name.startsWith('wireup_') && !READ_ONLY_TOOL.test(name))
+    )) {
       window.dispatchEvent(new CustomEvent('wireup-project-updated', { detail: projectId }))
     }
   }

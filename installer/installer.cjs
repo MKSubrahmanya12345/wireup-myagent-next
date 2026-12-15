@@ -207,6 +207,11 @@ function sourceLayout() {
     process.env.WIREUP_QEMU_XTENSA || '',
     path.join(base, 'qemu', 'qemu-system-xtensa'),
   ])
+  // Official Espressif QEMU loads the ESP32 boot ROM from <prefix>/share/qemu.
+  const qemuData = firstExisting([
+    path.join(base, 'qemu', 'share', 'qemu'),
+    qemu ? path.join(path.dirname(qemu), '..', 'share', 'qemu') : '',
+  ])
   const pythonEnv = firstExisting([
     path.join(base, 'python-env'),
     path.join(base, 'python', '.venv'),
@@ -216,7 +221,7 @@ function sourceLayout() {
     path.join(base, 'python-runtime', 'bin', 'python'),
   ])
   const getPip = path.join(base, 'python-runtime', 'get-pip.py')
-  return { root, resources, payload, base, app, python, pythonEnv, wheels, bin, arduino, qemu, pythonRuntime, getPip }
+  return { root, resources, payload, base, app, python, pythonEnv, wheels, bin, arduino, qemu, qemuData, pythonRuntime, getPip }
 }
 
 async function runAsync(command, args, options = {}) {
@@ -540,6 +545,46 @@ async function venvUsable(venvDir) {
   }
 }
 
+// Windows embeddable Python uses a pythonXY._pth file that disables PYTHONPATH
+// and limits sys.path. Ensure it can see both installed packages and our
+// backend source tree (../python relative to python-runtime/).
+async function patchWindowsPythonPth(runtimeDir, send) {
+  let entries
+  try {
+    entries = await fsp.readdir(runtimeDir)
+  } catch {
+    return
+  }
+  const pthName = entries.find(name => /^python\d+.*\._pth$/i.test(name))
+  if (!pthName) return
+  const pthPath = path.join(runtimeDir, pthName)
+  let content = ''
+  try {
+    content = await fsp.readFile(pthPath, 'utf8')
+  } catch {
+    return
+  }
+  let changed = false
+  if (/^#\s*import\s+site\s*$/mi.test(content)) {
+    content = content.replace(/^#\s*import\s+site\s*$/mi, 'import site')
+    changed = true
+  }
+  const ensureLine = (line) => {
+    const needle = line.trim().toLowerCase()
+    const has = content.split(/\r?\n/).some(l => l.trim().toLowerCase() === needle)
+    if (has) return
+    if (!content.endsWith('\n')) content += '\n'
+    content += line + '\n'
+    changed = true
+  }
+  ensureLine('Lib\\site-packages')
+  ensureLine('../python')
+  ensureLine('../python\\langgraph-agent')
+  if (!changed) return
+  await fsp.writeFile(pthPath, content, 'utf8')
+  emit(send, 'log', { level: 'out', line: `Patched ${pthName} for embedded Python imports`, step: 'Creating Python environment' })
+}
+
 async function installPythonEnvironment(installDir, layout, send, venvDir) {
   const stagedPython = layout.python || installDir
   const requirements = firstExisting([
@@ -559,10 +604,22 @@ async function installPythonEnvironment(installDir, layout, send, venvDir) {
 
   if (IS_WINDOWS) {
     if (!layout.pythonRuntime) throw new Error('Bundled Python runtime is missing.')
-    await copyTree(path.dirname(layout.pythonRuntime), path.join(installDir, 'python-runtime'))
-    const python = path.join(installDir, 'python-runtime', 'python.exe')
-    const getPip = path.join(installDir, 'python-runtime', 'get-pip.py')
-    await runCommand(python, [getPip, '--no-warn-script-location'], {}, send, 'Bootstrap pip')
+    const runtimeDir = path.join(installDir, 'python-runtime')
+    await copyTree(path.dirname(layout.pythonRuntime), runtimeDir)
+
+    // Embeddable Python ignores PYTHONPATH when a ._pth file is present, so the
+    // backend source dir must be listed explicitly. The source lives at
+    // ../python relative to python-runtime/ in the installed layout.
+    await patchWindowsPythonPth(runtimeDir, send)
+
+    const python = path.join(runtimeDir, 'python.exe')
+    const getPip = path.join(runtimeDir, 'get-pip.py')
+    const hasPip = await runAsync(python, ['-m', 'pip', '--version'], { timeout: 15000 }).then(() => true).catch(() => false)
+    if (!hasPip && exists(getPip)) {
+      await runCommand(python, [getPip, '--no-warn-script-location'], {}, send, 'Bootstrap pip')
+    } else if (hasPip) {
+      emit(send, 'log', { level: 'out', line: 'Bundled pip is already available.', step: 'Creating Python environment' })
+    }
     if (wheels) {
       try {
         await runCommand(python, [
@@ -1119,6 +1176,9 @@ async function install(options, send) {
         await fsp.copyFile(source, target)
         await fsp.chmod(target, 0o755)
       }
+      if (layout.qemuData) {
+        await copyTree(layout.qemuData, path.join(installDir, 'share', 'qemu'))
+      }
       if (layout.arduino) {
         await copyTree(layout.arduino, path.join(installDir, 'resources', 'arduino15'), ['staging'])
       }
@@ -1150,6 +1210,18 @@ async function install(options, send) {
   }
 
   await parallelSteps(installTasks)
+
+  // Repair embedded Python ._pth even when the python-env step was skipped.
+  // Older installers didn't add ../python, which makes `python -m backend.run`
+  // fail with "No module named backend" because embeddable Python ignores
+  // PYTHONPATH when a ._pth is present.
+  if (IS_WINDOWS) {
+    try {
+      await patchWindowsPythonPth(path.join(installDir, 'python-runtime'), send)
+    } catch {
+      // Best-effort repair; the app also self-heals this at launch.
+    }
+  }
 
   await step(send, 'Writing configuration', async () => {
     await fsp.writeFile(path.join(installDir, envName), envFileContent(env, installDir), { mode: 0o600 })

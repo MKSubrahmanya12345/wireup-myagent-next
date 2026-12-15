@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type UIEvent } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type UIEvent } from 'react'
 import { FileText, FolderOpen, RefreshCw } from 'lucide-react'
 import { hardwareApi, HardwareApiError, type HardwareProject, type ProjectFileListing } from '@/lib/hardware'
 import { highlightSource, lineCount, sourceLanguage } from '@/lib/source-highlight'
+import { useTypewriter } from '@/lib/use-typewriter'
 import './project-file-viewer.css'
 
 type ProjectFilesValue = {
@@ -39,6 +40,7 @@ export function ProjectFilesProvider({ projectId, children }: { projectId: strin
   const draftsRef = useRef(drafts)
   const savingRef = useRef(saving)
   const activeFileRef = useRef('')
+  const syncInFlight = useRef(false)
 
   const refresh = useCallback(async () => {
     const epoch = ++requestEpoch.current
@@ -65,31 +67,45 @@ export function ProjectFilesProvider({ projectId, children }: { projectId: strin
 
   // The agent edits files on disk from its own PTY. Keep the viewer in sync
   // without clobbering unsaved user edits.
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.hidden || savingRef.current || Object.keys(draftsRef.current).length) return
-      void (async () => {
-        try {
-          const next = await hardwareApi.listProjectFiles(projectId)
-          const previous = listingRef.current
-          if (!previous || next.files.join('\0') !== previous.files.join('\0')) {
-            projectMeta.current = await hardwareApi.getProject(projectId)
-            setListing(next)
-          }
-          const currentFile = activeFileRef.current
-          if (!currentFile) return
-          const key = `${projectId}/${currentFile}`
-          const text = await hardwareApi.readProjectFile(projectId, currentFile)
-          if (text !== savedContentsRef.current[key]) {
-            setSavedContents(current => ({ ...current, [key]: text }))
-          }
-        } catch {
-          // Best-effort sync only; the manual Refresh button still exists.
-        }
-      })()
-    }, 3000)
-    return () => clearInterval(timer)
+  const syncFromDisk = useCallback(async () => {
+    if (syncInFlight.current || document.hidden || savingRef.current || Object.keys(draftsRef.current).length) return
+    syncInFlight.current = true
+    try {
+      const next = await hardwareApi.listProjectFiles(projectId)
+      const previous = listingRef.current
+      if (!previous || next.files.join('\0') !== previous.files.join('\0')) {
+        projectMeta.current = await hardwareApi.getProject(projectId)
+        setListing(next)
+      }
+      const currentFile = activeFileRef.current
+      if (!currentFile) return
+      const key = `${projectId}/${currentFile}`
+      const text = await hardwareApi.readProjectFile(projectId, currentFile)
+      if (text !== savedContentsRef.current[key]) {
+        setSavedContents(current => ({ ...current, [key]: text }))
+      }
+    } catch {
+      // Best-effort sync only; the manual Refresh button still exists.
+    } finally {
+      syncInFlight.current = false
+    }
   }, [projectId])
+
+  useEffect(() => {
+    const timer = setInterval(() => { void syncFromDisk() }, 3000)
+    // WireUp tool calls and native agent file writes announce themselves, so
+    // the viewer can show code while the build is still arriving instead of
+    // waiting up to three seconds for the next poll.
+    const onUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail
+      if (!detail || detail === projectId) void syncFromDisk()
+    }
+    window.addEventListener('wireup-project-updated', onUpdate)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('wireup-project-updated', onUpdate)
+    }
+  }, [projectId, syncFromDisk])
 
   const project = projectId
   const files = useMemo(() => listing?.files ?? [], [listing])
@@ -218,16 +234,38 @@ export function ProjectFileList() {
 export function ProjectFileContent() {
   const { activeFile, content, dirty, saving, error, updateContent, saveActiveFile } = useProjectFiles()
   const language = useMemo(() => sourceLanguage(activeFile), [activeFile])
+  const [focused, setFocused] = useState(false)
+  // Agent-authored files are revealed like they are being typed. The textarea
+  // still edits the canonical text; the hook only changes what is rendered.
+  const { display, typing, skip } = useTypewriter(content, {
+    enabled: !dirty && !focused,
+    resetKey: activeFile,
+  })
+  const displayed = display
   // The textarea shows every keystroke immediately; Prism runs after a short idle
   // so typing a large sketch does not re-tokenize the whole file per character.
   const [highlighted, setHighlighted] = useState(() => highlightSource(content, activeFile))
   useEffect(() => {
-    const timer = setTimeout(() => setHighlighted(highlightSource(content, activeFile)), 120)
+    const timer = setTimeout(() => setHighlighted(highlightSource(displayed, activeFile)), typing ? 55 : 120)
     return () => clearTimeout(timer)
-  }, [content, activeFile])
-  const lines = useMemo(() => lineCount(content), [content])
+  }, [displayed, activeFile, typing])
+  const lines = useMemo(() => lineCount(displayed), [displayed])
   const pre = useRef<HTMLPreElement>(null)
   const gutter = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+
+  // Keep the revealed text in view while an agent-authored file types in.
+  useLayoutEffect(() => {
+    if (!typing) return
+    const element = input.current
+    if (!element) return
+    element.scrollTop = element.scrollHeight
+    if (pre.current) {
+      pre.current.scrollTop = element.scrollTop
+      pre.current.scrollLeft = 0
+    }
+    if (gutter.current) gutter.current.scrollTop = element.scrollTop
+  }, [displayed, typing])
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -250,19 +288,23 @@ export function ProjectFileContent() {
       <header className="pfv-file-heading" title={activeFile}>
         <span>{activeFile || 'Select a file'}</span>
         {activeFile && language === 'cpp' && <span className="pfv-compile-badge">COMPILE SOURCE</span>}
+        {typing && <span className="pfv-save-state typing" aria-live="polite">AGENT TYPING…</span>}
         {activeFile && saving && <span className="pfv-save-state saving">SAVING…</span>}
         {activeFile && !saving && dirty && <span className="pfv-save-state dirty">UNSAVED · CTRL+S</span>}
-        {activeFile && !saving && !dirty && content && <span className="pfv-save-state saved">SAVED</span>}
+        {activeFile && !saving && !dirty && !typing && content && <span className="pfv-save-state saved">SAVED</span>}
         {activeFile && <span className="pfv-language" title="Editable — press Ctrl+S to save">{language === 'text' ? 'PLAIN' : language.toUpperCase()}</span>}
       </header>
-      {lines ? <div className="pfv-code">
+      {lines ? <div className={`pfv-code${typing ? ' is-typing' : ''}`}>
         <div ref={gutter} className="pfv-gutter" aria-hidden="true">{Array.from({ length: lines }, (_, index) => <span key={index}>{index + 1}</span>)}</div>
         <div className="pfv-code-editor">
           <pre ref={pre} className="pfv-code-pre" aria-hidden="true"><code className={`language-${language}`} dangerouslySetInnerHTML={{ __html: highlighted }} /></pre>
           <textarea
+            ref={input}
             className="pfv-code-input"
-            value={content}
+            value={displayed}
             onChange={(event) => updateContent(event.target.value)}
+            onFocus={() => { setFocused(true); skip() }}
+            onBlur={() => setFocused(false)}
             onKeyDown={onKeyDown}
             onScroll={onScroll}
             aria-label={`Edit ${activeFile}`}

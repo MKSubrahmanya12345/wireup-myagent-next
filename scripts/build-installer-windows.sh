@@ -144,6 +144,17 @@ if [[ -n "$PTH_FILE" ]]; then
   if ! grep -q 'site-packages' "$PTH_FILE"; then
     printf 'Lib\\site-packages\n' >> "$PTH_FILE"
   fi
+  # The embeddable Python ignores PYTHONPATH when a ._pth file is present.
+  # The backend source lives at ../python relative to python-runtime/ in the
+  # installed layout, so add it explicitly or `python -m backend.run` fails
+  # with "No module named backend". The local agent lives under
+  # ../python/langgraph-agent and is started as `python -m lgraph_agent`.
+  if ! grep -qF '../python' "$PTH_FILE"; then
+    printf '../python\n' >> "$PTH_FILE"
+  fi
+  if ! grep -qF '../python/langgraph-agent' "$PTH_FILE"; then
+    printf '../python/langgraph-agent\n' >> "$PTH_FILE"
+  fi
 fi
 
 download "$GET_PIP_URL" "$PAYLOAD/python-runtime/get-pip.py"

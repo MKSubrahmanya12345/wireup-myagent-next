@@ -17,10 +17,25 @@ import uuid
 from typing import Any
 
 
+def host_terminal_disabled_reason() -> str | None:
+    """Return a reason when host-shell execution is unsafe by default in production."""
+    is_production = os.getenv('WIREUP_DEPLOYMENT', '').strip().lower() == 'production'
+    opted_in = os.getenv('WIREUP_ALLOW_UNSANDBOXED_TERMINAL', '').strip().lower() in ('1', 'true', 'yes')
+    if is_production and not opted_in:
+        return 'Host terminal is disabled in production; use an isolated execution service.'
+    return None
+
+
 class PtySession:
-    def __init__(self, cwd: str):
+    def __init__(self, cwd: str, project_id: str, owner_id: str | None):
         self.id = uuid.uuid4().hex
         self.cwd = cwd
+        self.project_id = project_id
+        self.owner_id = owner_id
+
+    def belongs_to(self, project_id: str, owner_id: str | None) -> bool:
+        """Check the project and authenticated owner bound at session creation."""
+        return self.project_id == project_id and self.owner_id == owner_id
         self.master, slave = pty.openpty()
         self.process = subprocess.Popen(
             ['/bin/bash', '-i'],
@@ -120,8 +135,8 @@ _SESSIONS: dict[str, PtySession] = {}
 _LOCK = threading.Lock()
 
 
-def create_session(cwd: str) -> PtySession:
-    session = PtySession(cwd)
+def create_session(cwd: str, project_id: str, owner_id: str | None) -> PtySession:
+    session = PtySession(cwd, project_id, owner_id)
     with _LOCK:
         _SESSIONS[session.id] = session
     return session

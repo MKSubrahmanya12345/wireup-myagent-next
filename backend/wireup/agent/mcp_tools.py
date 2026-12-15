@@ -7,6 +7,7 @@ runtime bridge as the web Studio — with zero external LangChain/provider keys.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import threading
@@ -15,6 +16,8 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from backend.wireup.core.logging_config import get_logger
 
 from backend.wireup.firmware.arduino_libraries import (
     bare_lib_name,
@@ -44,12 +47,20 @@ from backend.wireup.software.software_verification import (
 )
 
 MAX_SESSIONS = 128
+logger = get_logger('wireup.mcp')
 
 INSTRUCTIONS = """WireUp provides MCP tools for hardware, simulation, and physical prototyping.
 
 Tool sets:
-- OpenCode native tools (write/edit/terminal, read, grep, glob, web): write ALL code with these, into the project directory under the configured WireUp projects root (~/wireup-projects by default, or WIREUP_PROJECTS_DIR). Never write code through a WireUp tool.
-- WireUp MCP tools (wireup_*): use them for project selection, board, components, wiring, compile, simulation, serial output, verification, and physical prototyping/physics-sim bridge workflows.
+- OpenCode native tools (write/edit/terminal, read, grep, glob, web): write ALL companion/software code with these, into the project directory under the configured WireUp projects root (~/wireup-projects by default, or WIREUP_PROJECTS_DIR).
+- WireUp MCP tools (wireup_*): use them for project selection, board, components, wiring, the canonical firmware source, compile, simulation, serial output, verification, and physical prototyping/physics-sim bridge workflows.
+
+Fast build workflow (think once, then build concurrently):
+1. Call `status`, then `select_project` / `create_project` (if no project is selected).
+2. Discover all needed component types and exact pin names in ONE `search_components` call using `queries: ["led", "resistor", ...]`.
+3. Decide the complete build in one planning pass: board, every component with its x/y position, every wire, and the complete firmware source.
+4. Call `wireup_build_scene` ONCE with `board`, `components`, `wires` and `firmware`. It applies the whole build in one tool call, so the canvas placement, wiring and code arrive together and the Studio animates them concurrently. Do not split a new build into separate add_components / wire_circuit / generate_firmware calls.
+5. For edits to an already-built circuit, use `add_components` / `wire_circuit` / `edit_firmware` as needed. Write companion software files with native write/edit tools in parallel; they live outside the circuit revision.
 
 Work as a coordinated team: the build agent may launch canvas, code and verify subagents in parallel for independent scopes, but the build agent owns the final answer and keeps circuit mutations serialized. Loop: think -> write code with OpenCode tools -> run the WireUp compile/simulation/verification tools -> read the result -> fix the code -> repeat until it passes -> report.
 
@@ -59,7 +70,9 @@ WireUp exposes MCP TOOLS, not resources or templates. An empty resources/list is
 
 To change the board of the existing project, call wireup_set_board with the new board id. It keeps wiring and marks the firmware stale. NEVER create a new project, call add_component with a board type, or try to remove the board component — those paths fail or lose the project and its browser runtime attachment. After any board or firmware change, call compile_firmware before run_simulation.
 
-When wireup_status reports a currentProject, that project is the one open in the canvas: every board, component, wiring, firmware and simulation change must target it. NEVER call wireup_create_project in that situation — use wireup_set_board / wireup_add_component / wireup_modify_component so the canvas updates. Only call wireup_create_project when there is no current project and the user asked for one.
+When wireup_status reports a currentProject, that project is the one open in the canvas: every board, component, wiring, firmware and simulation change must target it. NEVER call wireup_create_project in that situation — use wireup_set_board / wireup_add_components / wireup_add_component / wireup_modify_component so the canvas updates. Only call wireup_create_project when there is no current project and the user asked for one.
+
+If wireup_status has no currentProject but the terminal/project context names a project_id, call wireup_select_project with that exact project_id before any other WireUp tool. A terminal opened inside a project must never create a second project.
 
 For the MicroPython emulator, firmware must publish /wireup/state as key|value lines, with booted|true in the first state, before it loops.
 """
@@ -78,6 +91,7 @@ class _EmptyArgs(_ToolArgs):
 
 class _SearchComponentsArgs(_ToolArgs):
     query: str = Field(default='', max_length=120)
+    queries: list[str] | None = Field(default=None, min_length=1, max_length=12)
     limit: int = Field(default=20, ge=1, le=50)
 
 
@@ -91,13 +105,22 @@ class _ExampleRefArgs(_ToolArgs):
     example_id: str = Field(min_length=1, max_length=120)
 
 
-class _AddComponentArgs(_ToolArgs):
+class _AddComponentItem(_ToolArgs):
     type: str = Field(min_length=1, max_length=128)
     id: str | None = Field(default=None, min_length=1, max_length=80)
     x: float | None = None
     y: float | None = None
     rotation: float | None = None
     properties: dict[str, str | int | float | bool] | None = None
+
+
+class _AddComponentArgs(_AddComponentItem):
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+class _AddComponentsArgs(_ToolArgs):
+    components: list[_AddComponentItem] = Field(min_length=1, max_length=100)
+    board: str | None = Field(default=None, min_length=1, max_length=128)
     expected_revision: int | None = Field(default=None, ge=1)
 
 
@@ -149,6 +172,30 @@ class _WireBatchItem(_ToolArgs):
 
 class _WireCircuitArgs(_ToolArgs):
     batch: list[_WireBatchItem] = Field(min_length=1, max_length=120)
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+class _SceneComponent(_ToolArgs):
+    type: str = Field(min_length=1, max_length=128)
+    id: str | None = Field(default=None, min_length=1, max_length=80)
+    x: float | None = None
+    y: float | None = None
+    rotation: float | None = None
+    properties: dict[str, str | int | float | bool] | None = None
+
+
+class _SceneWire(_ToolArgs):
+    from_: _WireEndpoint = Field(alias='from')
+    to: _WireEndpoint
+    color: str | None = Field(default=None, max_length=20)
+    id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class _BuildSceneArgs(_ToolArgs):
+    components: list[_SceneComponent] = Field(default_factory=list, max_length=100)
+    wires: list[_SceneWire] = Field(default_factory=list, max_length=120)
+    board: str | None = Field(default=None, min_length=1, max_length=128)
+    firmware: str | None = Field(default=None, min_length=1, max_length=200_000)
     expected_revision: int | None = Field(default=None, ge=1)
 
 
@@ -403,12 +450,14 @@ _SCHEMAS: dict[str, type[BaseModel]] = {    'read_project': _EmptyArgs,
     'uninstall_library': _UninstallLibraryArgs,
     'set_project_libraries': _SetLibrariesArgs,
     'add_component': _AddComponentArgs,
+    'add_components': _AddComponentsArgs,
     'set_board': _SetBoardArgs,
     'remove_component': _RemoveComponentArgs,
     'modify_component': _ModifyComponentArgs,
     'connect_wire': _ConnectWireArgs,
     'remove_wire': _RemoveWireArgs,
     'wire_circuit': _WireCircuitArgs,
+    'build_scene': _BuildSceneArgs,
     'validate_circuit': _EmptyArgs,
     'analyze_preflight': _EmptyArgs,
     'generate_bom': _EmptyArgs,
@@ -455,7 +504,7 @@ _SCHEMAS: dict[str, type[BaseModel]] = {    'read_project': _EmptyArgs,
 }
 _DESCRIPTIONS: dict[str, str] = {
     'read_project': 'Read the selected project board, revision, placed components, wires, and firmware metadata.',
-    'search_components': 'Search the hardware component catalog for exact component types, pins, and default properties.',
+    'search_components': 'Search the hardware component catalog for exact component types, pins, and default properties. Pass `queries` (array) to resolve multiple component types in one call.',
     'search_example_requirements': 'Search analyzed reference designs for board, pinout, and library hints.',
     'get_example_reference': 'Inspect a specific reference design by example_id.',
     'search_libraries': 'Search the Arduino Library Index (7,000+ libraries) by library name, chip, or `.h` header file (e.g. `Adafruit_GFX.h`, `SSD1306`, `DHT`).',
@@ -464,12 +513,14 @@ _DESCRIPTIONS: dict[str, str] = {
     'uninstall_library': 'Remove an Arduino library from the active project manifest and user sketchbook.',
     'set_project_libraries': 'Set the selected project `libraries` manifest list (`Name` or `Name@version`).',
     'add_component': 'Add a component from the catalog (or replace an unwired MCU board) and advance revision.',
+    'add_components': 'Atomically place all components (and optionally set/change the board) in one revision step. Prefer this over multiple add_component calls.',
     'set_board': "Change the selected project's board in place, e.g. arduino-nano -> arduino-uno. Keeps wires whose board pin exists on the new layout; reports any dropped_wires. Never create a new project or call remove_component on the board. Recompile afterwards.",
     'remove_component': 'Remove a non-board component and any attached wires.',
     'modify_component': 'Move, rotate, or update properties on an existing component.',
     'connect_wire': 'Connect a single validated wire between two component pins.',
     'remove_wire': 'Remove a wire by id.',
     'wire_circuit': 'Atomically validate and connect a batch of wires in one revision step.',
+    'build_scene': 'One-call build: decide the board, every component, every wire and the complete firmware source together, then place, wire and write them in one revision. The canvas and code land concurrently in the Studio. Prefer this for a new build instead of separate add_components / wire_circuit / generate_firmware calls.',
     'validate_circuit': 'Run basic connection/rail topology validation on the selected project.',
     'analyze_preflight': 'Run WireUp Pre-Flight Electrical DRC & Power Rail Budget check (5V/3.3V hazards, LED series current, I2C collisions, regulator mA load).',
     'generate_bom': 'Generate a grouped Bill of Materials (BOM), wiring table, and pre-power bench safety checklist.',
@@ -517,8 +568,8 @@ _DESCRIPTIONS: dict[str, str] = {
 TOOL_NAMES: tuple[str, ...] = tuple(_SCHEMAS.keys())
 
 _MUTATIONS = frozenset({
-    'add_component', 'set_board', 'remove_component', 'modify_component',
-    'connect_wire', 'remove_wire', 'wire_circuit',
+    'add_component', 'add_components', 'set_board', 'remove_component', 'modify_component',
+    'connect_wire', 'remove_wire', 'wire_circuit', 'build_scene',
     'generate_firmware', 'edit_firmware', 'set_project_libraries',
 })
 _READ_FIRST = _MUTATIONS | frozenset({'compile_firmware'})
@@ -573,7 +624,7 @@ _NATIVE_TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ),
     (
         'create_project',
-        'Create and select a new hardware project. Pass a catalog board id (e.g. arduino-uno) or unselected.',
+        'Create and select a new hardware project. Pass a catalog board id (e.g. arduino-uno) or unselected. If a project is already open or bound to this terminal, this keeps that project and only applies the requested board; it never replaces the open canvas.',
         _object({
             'name': {'type': 'string', 'maxLength': 120},
             'board': {'type': 'string', 'maxLength': 128},
@@ -667,33 +718,60 @@ class MCPToolRuntime:
         # the canvas instead of creating a fresh project of its own.
         self.session_id = session_id or ''
         self._session_project_adopted = False
+        self._adopt_lock = asyncio.Lock()
 
     def _session_project_id(self) -> str | None:
         raw = (self.session_id or '').strip()
-        if not raw.startswith('wireup-'):
+        if raw.startswith('ses_wireup_'):
+            candidate = raw[len('ses_wireup_'):].strip()
+        elif raw.startswith('wireup-'):
+            candidate = raw[len('wireup-'):].split('-', 1)[0].strip()
+        else:
             return None
-        candidate = raw[len('wireup-'):].split('-', 1)[0].strip()
         if not candidate or candidate in {'global', 'default'}:
             return None
         return candidate
+
+    async def bind_project(self, project_id: str) -> None:
+        """Pin this MCP session to the project named by its terminal/config.
+
+        OpenCode passes its own session id (``ses_...``) to MCP, not the canvas
+        conversation id, so the session-name heuristic alone cannot identify the
+        open project. The per-project opencode.jsonc now sends the project id
+        with every MCP request; binding here means the agent edits that project
+        instead of silently creating a second one.
+        """
+        candidate = (project_id or '').strip()
+        if not candidate or candidate in {'global', 'default'}:
+            return
+        if self.project_id == candidate:
+            return
+        async with self._adopt_lock:
+            if self.project_id == candidate:
+                return
+            await self.select_project(candidate)
+            self._session_project_adopted = True
 
     async def adopt_session_project(self) -> None:
         """Select the canvas project named by this conversation, once."""
         if self.project_id or self._session_project_adopted:
             return
-        project_id = self._session_project_id()
-        if not project_id:
-            return
-        try:
-            await self.select_project(project_id)
-        except Exception:
-            # A stale/foreign id must not break every tool call; the agent can
-            # still fall back to list_projects/select_project. Leave the flag
-            # clear so the next tool call can retry once the project is
-            # persisted (the canvas may still be writing it).
-            self.project_id = None
-            return
-        self._session_project_adopted = True
+        async with self._adopt_lock:
+            if self.project_id or self._session_project_adopted:
+                return
+            project_id = self._session_project_id()
+            if not project_id:
+                return
+            try:
+                await self.select_project(project_id)
+            except Exception:
+                # A stale/foreign id must not break every tool call; the agent can
+                # still fall back to list_projects/select_project. Leave the flag
+                # clear so the next tool call can retry once the project is
+                # persisted (the canvas may still be writing it).
+                self.project_id = None
+                return
+            self._session_project_adopted = True
 
     def _reset_project_state(self):
         self.project_read = False
@@ -788,10 +866,17 @@ class MCPToolRuntime:
                 or value.get('_user_id') == owner
             }
         values = sorted(rows.values(), key=lambda item: str(item.get('updated_at') or ''), reverse=True)
+        db_count = sum(1 for item in values if 'owner_email' in item)
+        if db_count == len(values) and db_count > 0:
+            source = 'database'
+        elif db_count > 0:
+            source = 'mixed'
+        else:
+            source = 'json'
         return {
             'projects': values,
             'count': len(values),
-            'source': 'database' if any('owner_email' in item for item in values) else 'json',
+            'source': source,
         }
 
     async def _load_project(self, project_id: str) -> tuple[dict[str, Any], str | None]:
@@ -849,8 +934,8 @@ class MCPToolRuntime:
         try:
             project = self.service._load(self.project_id)
             await self.service._save_to_db(project, self.owner_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning('Failed to persist MCP project %s to DB: %s', self.project_id, exc)
 
     async def select_project(self, project_id: str | None = None, name: str | None = None) -> dict[str, Any]:
         if not project_id and not name:
@@ -878,33 +963,33 @@ class MCPToolRuntime:
     async def create_project(self, name: str = 'Untitled circuit', board: str = 'unselected') -> dict[str, Any]:
         await self.adopt_session_project()
         session_project = self._session_project_id()
-        if session_project:
-            # The conversation is bound to the project the canvas has open.
-            # Creating a second project would silently detach the agent from
-            # what the user is looking at, so apply the request to the open
-            # project instead. A genuinely new project can be started from the
-            # UI (or from a conversation that is not bound to a project).
-            if self.project_id != session_project:
+        # A selected project can come from the per-project MCP binding, the
+        # canvas conversation name, or an earlier select_project. Once any of
+        # those exists, creating a second project would silently detach the
+        # agent from what the user is looking at. A genuinely new project can be
+        # started from the UI (or from a conversation with nothing open).
+        bound_project = self.project_id or session_project
+        if bound_project:
+            if self.project_id != bound_project:
                 try:
-                    await self.select_project(session_project)
+                    await self.select_project(bound_project)
                 except Exception:
                     from backend.wireup.hardware.hardware import fail
                     fail(
                         409,
-                        f'This conversation is bound to canvas project {session_project}, '
-                        'which is not saved yet. Call wireup_status again instead of '
-                        'creating a new project.',
+                        f'This terminal is bound to project {bound_project}, which is not '
+                        'saved yet. Call wireup_status again instead of creating a new project.',
                     )
             if board and board != 'unselected':
                 result = await self.execute('set_board', {'board': board})
                 note = (
-                    f'A project is already open in the canvas ({session_project}); '
+                    f'A project is already open ({bound_project}); '
                     f'applied board {board} to it instead of creating a new project.'
                 )
             else:
-                result = await self.select_project(session_project)
+                result = await self.select_project(bound_project)
                 note = (
-                    f'A project is already open in the canvas ({session_project}); '
+                    f'A project is already open ({bound_project}); '
                     'kept using it instead of creating a new project.'
                 )
             return {
@@ -939,7 +1024,10 @@ class MCPToolRuntime:
         current = None
         if self.project_id:
             try:
-                current = _summary(self.service.get_project(self.project_id))
+                if hasattr(self.service, 'get_project_summary'):
+                    current = self.service.get_project_summary(self.project_id)
+                else:
+                    current = _summary(self.service.get_project(self.project_id))
             except Exception:
                 current = {'id': self.project_id, 'missing': True}
         return {
@@ -961,6 +1049,115 @@ class MCPToolRuntime:
                 }
                 for key, config in BOARD_CONFIG.items()
             ],
+        }
+
+    async def _build_scene(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Plan-complete build: board, parts, wires and firmware in one tool call.
+
+        The individual mutations stay the primitives, but a new build should look
+        like one decision. The Studio receives one project update and animates the
+        canvas and code together. If a later stage fails, earlier stages are
+        undone so a rejected build never leaves half a circuit behind.
+        """
+        components = args.get('components') or []
+        wires = args.get('wires') or []
+        board = args.get('board')
+        firmware = args.get('firmware')
+        if not components and not wires and not board and firmware is None:
+            raise ValueError('build_scene needs at least one of board, components, wires or firmware.')
+
+        expected = args.get('expected_revision') or self.project_revision
+        if expected is None:
+            expected = self.service.get_project(self.project_id)['revision']
+
+        stages: list[dict[str, Any]] = []
+        completed = 0
+        try:
+            if components or board:
+                if components:
+                    add_args: dict[str, Any] = {'components': components, 'expected_revision': expected}
+                    if board:
+                        add_args['board'] = board
+                    result = await self.service.command(
+                        self.project_id, 'add_components', add_args, runtime_token=self.runtime_token,
+                    )
+                    expected = result['revision']
+                    stages.append({'stage': 'components', 'revision': expected, 'added': result.get('added', [])})
+                else:
+                    result = await self.service.command(
+                        self.project_id, 'set_board', {'board': board, 'expected_revision': expected},
+                        runtime_token=self.runtime_token,
+                    )
+                    expected = result['revision']
+                    stages.append({'stage': 'board', 'revision': expected})
+                completed += 1
+
+            if wires:
+                result = await self.service.command(
+                    self.project_id, 'wire_circuit', {'batch': wires, 'expected_revision': expected},
+                    runtime_token=self.runtime_token,
+                )
+                project = result.get('project') or {}
+                expected = project.get('revision', expected)
+                stages.append({
+                    'stage': 'wires', 'revision': expected,
+                    'added': result.get('added', []), 'existing': result.get('existing', []),
+                })
+                completed += 1
+
+            if firmware is not None:
+                result = await self.service.command(
+                    self.project_id, 'generate_firmware', {'source': firmware, 'expected_revision': expected},
+                    runtime_token=self.runtime_token,
+                )
+                expected = result['revision']
+                stages.append({'stage': 'firmware', 'revision': expected})
+                completed += 1
+        except Exception:
+            # Roll back newest stage first. Undo is revision-checked, so re-read
+            # the current project each time instead of reusing a stale revision.
+            for _ in range(completed):
+                try:
+                    latest = self.service.get_project(self.project_id)
+                    await self.service.command(
+                        self.project_id, 'undo', {'expected_revision': latest['revision']},
+                        runtime_token=self.runtime_token,
+                    )
+                except Exception:
+                    break
+            try:
+                self.project_revision = self.service.get_project(self.project_id)['revision']
+            except Exception:
+                pass
+            raise
+
+        project = self.service.get_project(self.project_id)
+        self.project_revision = project['revision']
+        self.current_compile = None
+        self.compile_attempts = 0
+        self.successful_tools['build_scene'] = self.successful_tools.get('build_scene', 0) + 1
+        await self._persist()
+        firmware_info = project.get('firmware') or {}
+        return {
+            'status': 'built',
+            'project_id': project['id'],
+            'revision': project['revision'],
+            'board': project.get('board'),
+            'stages': stages,
+            'components': [
+                {'id': item.get('id'), 'type': item.get('type')}
+                for item in project.get('components', [])
+            ],
+            'wires': [
+                {'id': item.get('id'), 'from': item.get('from'), 'to': item.get('to')}
+                for item in project.get('wires', [])
+            ],
+            'firmware': {
+                'filename': firmware_info.get('filename'),
+                'revision': firmware_info.get('revision'),
+                'chars': len(firmware_info.get('source') or ''),
+            },
+            'note': 'The open canvas picks up this revision automatically; the circuit and code are animated together in the Studio.',
         }
 
     async def execute(self, name: str, args: dict[str, Any]) -> Any:
@@ -1037,16 +1234,32 @@ class MCPToolRuntime:
         ) and not self.project_id:
             raise ValueError('Select or create a project before using this tool.')
         if name == 'search_components':
-            found = self.service.catalog.search(args.get('query', ''), args.get('limit', 20))
+            fields = ('id', 'name', 'category', 'pins', 'defaultValues',
+                      'properties', 'connectable', 'supported_board', 'wireup')
+            limit = int(args.get('limit', 20))
+            queries = args.get('queries')
+            if queries:
+                grouped: dict[str, list[dict[str, Any]]] = {}
+                merged: dict[str, dict[str, Any]] = {}
+                for q in queries:
+                    found = self.service.catalog.search(q, limit)
+                    slim = [
+                        {k: v for k, v in item.items() if k in fields}
+                        for item in found.get('components', [])[:limit]
+                    ]
+                    grouped[q] = slim
+                    for entry in slim:
+                        if 'id' in entry:
+                            merged.setdefault(entry['id'], entry)
+                return {
+                    'results': grouped,
+                    'components': list(merged.values()),
+                }
+            found = self.service.catalog.search(args.get('query', ''), limit)
             return {
                 'components': [
-                    {
-                        key: value for key, value in item.items()
-                        if key in ('id', 'name', 'category', 'pins', 'defaultValues',
-                                   'properties', 'connectable', 'supported_board',
-                                   'wireup')
-                    }
-                    for item in found.get('components', [])[:12]
+                    {key: value for key, value in item.items() if key in fields}
+                    for item in found.get('components', [])[:limit]
                 ],
             }
         if name == 'search_example_requirements':
@@ -1180,6 +1393,8 @@ class MCPToolRuntime:
 
         if name in _READ_FIRST and not self.project_read:
             raise ValueError('Call read_project first so you have the latest project state and revision.')
+        if name == 'build_scene':
+            return await self._build_scene(args)
         if name == 'analyze_preflight':
             project = self.service.get_project(self.project_id)
             return analyze_preflight(project)
@@ -1396,7 +1611,7 @@ class MCPToolRuntime:
         elif name in _MUTATIONS and isinstance(result, dict) and 'revision' in result:
             result = {
                 k: v for k, v in result.items()
-                if k in ('id', 'revision', 'board', 'components', 'wires', 'libraries', 'dropped_wires')
+                if k in ('id', 'revision', 'board', 'components', 'wires', 'libraries', 'added', 'dropped_wires')
             }
         elif name == 'read_project' and isinstance(result, dict):
             result = {
@@ -1431,6 +1646,10 @@ class MCPToolRuntime:
                 self.project_revision = result['revision']
             if name in _MUTATIONS:
                 self.current_compile = None
+                if name in ('generate_firmware', 'edit_firmware', 'set_board', 'set_project_libraries') or (
+                    name == 'add_components' and args.get('board') is not None
+                ):
+                    self.compile_attempts = 0
             elif name == 'compile_firmware':
                 self.current_compile = result
             elif name == 'run_simulation':
@@ -1493,11 +1712,12 @@ class MCPRegistry:
                 self._sessions.popitem(last=False)
             return runtime
 
-    async def reset(self, session_id: str | None = None):
+    async def reset(self, session_id: str | None = None, owner_id: str | None = None):
         target = session_id or 'default'
+        owner_key = owner_id if owner_id is not None else None
         with self._lock:
             for key in list(self._sessions):
-                if key[0] == target:
+                if key[0] == target and (owner_key is None or key[1] == owner_key):
                     self._sessions.pop(key, None)
 
 

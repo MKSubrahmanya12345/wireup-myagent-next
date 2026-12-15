@@ -705,7 +705,7 @@ def test_missing_compiler(service, monkeypatch):
     # executable is missing; hide both so this really is a "no toolchain" run.
     monkeypatch.delenv('ARDUINO_CLI_PATH', raising=False)
     monkeypatch.setenv('PATH', '')
-    service.compiler = ArduinoCompiler(executable='Z:/missing/arduino-cli.exe')
+    service.compiler = ArduinoCompiler(executable='Z:/missing/arduino-cli.exe', search_bundled_paths=False)
     assert service.compiler.executable is None
     project = service.create_project(board='arduino-uno')
     with pytest.raises(HTTPException) as error:
@@ -1084,7 +1084,7 @@ def test_remote_url_does_not_hijack_pico_compilation(service, monkeypatch, tmp_p
     monkeypatch.setenv('REMOTE_COMPILE_URL', 'https://compiler.example.onrender.com')
     monkeypatch.delenv('ARDUINO_CLI_PATH', raising=False)
     monkeypatch.setenv('PATH', '')
-    compiler = ArduinoCompiler(executable=str(tmp_path / 'missing-arduino-cli'))
+    compiler = ArduinoCompiler(executable=str(tmp_path / 'missing-arduino-cli'), search_bundled_paths=False)
     assert compiler.executable is None
     calls = []
 
@@ -1105,7 +1105,9 @@ def test_remote_url_does_not_hijack_pico_compilation(service, monkeypatch, tmp_p
 def test_remote_url_is_still_used_for_avr(service, monkeypatch, tmp_path):
     """AVR boards keep using the free hosted compiler when it is configured."""
     monkeypatch.setenv('REMOTE_COMPILE_URL', 'https://compiler.example.onrender.com')
-    compiler = ArduinoCompiler(executable=str(tmp_path / 'missing-arduino-cli'))
+    monkeypatch.delenv('ARDUINO_CLI_PATH', raising=False)
+    monkeypatch.setenv('PATH', '')
+    compiler = ArduinoCompiler(executable=str(tmp_path / 'missing-arduino-cli'), search_bundled_paths=False)
 
     async def fake_remote(project, board, url, config_values=None):
         return {'marker': 'remote', 'board': board['id'], 'url': url}

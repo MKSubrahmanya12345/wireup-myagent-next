@@ -29,6 +29,7 @@ import { SimpleTerminal } from './simple-terminal'
 import { AgentDock } from './agent-dock'
 import { formatBoundKeyLabel, getComponentInputDef, hasComponentInputs, normalizeBoundKey } from '../../lib/component-inputs'
 import { computeWorldSize, endpointKey, snapCoordinate, traceHighlightedNet, zoomAroundPoint } from '../../lib/canvas-netlist'
+import { useTypewriter } from '../../lib/use-typewriter'
 
 type WorkspaceTab = 'circuit' | 'parts' | 'files'
 type DockTab = 'compiler' | 'serial' | 'plotter' | 'results' | 'tools' | 'terminal' | 'agent'
@@ -80,8 +81,11 @@ function browserRuntimeNotice(connection: string): string {
 }
 
 function remoteRuntimeResults(value: unknown, board: string): RuntimeResults {
-  const snapshot = value && typeof value === 'object' ? value as RemoteSimulationSnapshot : {}
-  const state = snapshot.status ?? 'unknown'
+  // Hardware commands answer with {status:'acknowledged', result}. Native QEMU
+  // snapshots carry their own status, so unwrap before reading fields.
+  const envelope = value && typeof value === 'object' ? value as { result?: unknown } : {}
+  const snapshot = (envelope.result && typeof envelope.result === 'object' ? envelope.result : value) as RemoteSimulationSnapshot
+  const state = snapshot?.status ?? 'unknown'
   
   // Extract GPIO state from remote snapshot
   const pins: RuntimeResults['pins'] = {}
@@ -103,7 +107,7 @@ function remoteRuntimeResults(value: unknown, board: string): RuntimeResults {
   return {
     running: state === 'running', engine: 'remote-qemu', artifact_id: null, cycles: 0, simulated_ms: 0,
     serial: typeof snapshot.serial === 'string' ? snapshot.serial : '', serial_link: null, pins,
-    limitations: ['Remote QEMU GPIO polling captures output pin states every 150ms via monitor interface; timing is coarse compared to browser emulation but sufficient for visual feedback.'],
+    limitations: ['Native QEMU GPIO pin levels are read from real guest GPIO register writes every 500ms; timing is coarse compared to browser emulation but sufficient for visual feedback.'],
     board, state,
   }
 }
@@ -199,6 +203,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
   const [terminalSessionId, setTerminalSessionId] = useState<string | null>(null)
   const autoOpenedPromptRef = useRef<string | null>(null)
   const [sketchOpen, setSketchOpen] = useState(false)
+  const [sketchFocused, setSketchFocused] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
   const [localView, setLocalView] = useState<HardwareWorkspaceView>('circuit')
   const activeView = view ?? localView
@@ -282,6 +287,9 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
     if (cursorFrame.current !== null) cancelAnimationFrame(cursorFrame.current)
   }, [projectId])
   const [session, setSession] = useState(0)
+  const [entering, setEntering] = useState<{ components: Set<string>; wires: Set<string> }>({ components: new Set(), wires: new Set() })
+  const seenComponents = useRef(new Set<string>())
+  const seenWires = useRef(new Set<string>())
   const [layout, setLayout] = useState<WorkspaceLayout>(readLayout)
   const [resizing, setResizing] = useState<'sidebar' | 'viewer' | 'catalogSplit' | 'dock' | null>(null)
   useEffect(() => { try { localStorage.setItem(layoutKey, JSON.stringify(layout)) } catch { /* Layout resets if storage is unavailable. */ } }, [layout])
@@ -378,6 +386,34 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
   }, [projectId, acceptProject, loadAttempt])
 
   useEffect(() => { onProjectChange?.(project) }, [project, onProjectChange])
+
+  // Pacing for agent builds: components that appear in a project update enter
+  // one after another, and their wires draw afterwards. A project switch resets
+  // the baseline instead of replaying every existing part.
+  const enteredProject = useRef<string | null>(null)
+  useEffect(() => {
+    if (!project) return
+    const nextComponents = new Set(project.components.map(part => part.id))
+    const nextWires = new Set(project.wires.map(wire => wire.id))
+    if (enteredProject.current !== project.id) {
+      enteredProject.current = project.id
+      seenComponents.current = nextComponents
+      seenWires.current = nextWires
+      setEntering({ components: new Set(), wires: new Set() })
+      return
+    }
+    const addedComponents = [...nextComponents].filter(id => !seenComponents.current.has(id))
+    const addedWires = [...nextWires].filter(id => !seenWires.current.has(id))
+    for (const id of [...seenComponents.current]) if (!nextComponents.has(id)) seenComponents.current.delete(id)
+    for (const id of [...seenWires.current]) if (!nextWires.has(id)) seenWires.current.delete(id)
+    addedComponents.forEach(id => seenComponents.current.add(id))
+    addedWires.forEach(id => seenWires.current.add(id))
+    if (!addedComponents.length && !addedWires.length) return
+    setEntering(previous => ({
+      components: new Set([...previous.components, ...addedComponents]),
+      wires: new Set([...previous.wires, ...addedWires]),
+    }))
+  }, [project])
 
   useEffect(() => {
     let active = true
@@ -672,6 +708,8 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
   }
 
   const dirty = viewerDirty || (!!project && !compileSource && source !== project.firmware.source)
+  const sketchTyping = useTypewriter(source, { enabled: sketchOpen && !sketchFocused && !dirty && !results?.running, resetKey: project?.id ?? '' })
+  const sketchSource = sketchTyping.display
   const canvasLocked = Boolean(simMode || results?.running)
   const mutationDisabled = !!busy || canvasLocked || dirty
   const selectedPart = project?.components.find(part => part.id === selected)
@@ -1314,31 +1352,39 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
               <div className="hw-canvas" style={{ width: worldSize.width * zoom, height: worldSize.height * zoom }}>
                 <div className="hw-canvas-world" style={{ width: worldSize.width, height: worldSize.height, transform: `scale(${zoom})` }}>
                   <svg className="hw-wires" width={worldSize.width} height={worldSize.height} aria-label="Circuit wires">
-                    {project.wires.map(wire => {
+                    {project.wires.map((wire, wireIndex) => {
                       const start = pinPosition(wire.from)
                       const end = pinPosition(wire.to)
                       if (!start || !end) return null
                       const path = roundedWirePath(start, end)
                       const isNetActive = Boolean(activeNet?.wireIds.has(wire.id))
                       const isSelectedWire = wireDetails?.id === wire.id
+                      const enteringWire = entering.wires.has(wire.id)
+                      const wireDelay = 90 + Math.min(wireIndex, 18) * 38
                       return (
                         <g key={wire.id} className={isNetActive ? 'is-net-active' : undefined}>
                           {isNetActive && (
                             <path
+                              className={`hw-wire-line${enteringWire ? ' is-entering' : ''}`}
                               d={path}
+                              pathLength={enteringWire ? 1 : undefined}
                               stroke={wire.color}
                               fill="none"
                               strokeWidth={isSelectedWire ? 9 : 7}
                               strokeOpacity={0.26}
                               pointerEvents="none"
+                              style={enteringWire ? { animationDelay: `${wireDelay}ms` } : undefined}
                             />
                           )}
                           <path
+                            className={`hw-wire-line${enteringWire ? ' is-entering' : ''}`}
                             d={path}
+                            pathLength={enteringWire ? 1 : undefined}
                             stroke={wire.color}
                             fill="none"
                             strokeWidth={isSelectedWire ? 5 : isNetActive ? 4 : 3}
                             pointerEvents="none"
+                            style={enteringWire ? { animationDelay: `${wireDelay}ms` } : undefined}
                           />
                           {!canvasLocked && (
                             <path
@@ -1443,17 +1489,19 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
                       ))}
                     </div>
                   )}
-                  {project.components.map(part => {
+                  {project.components.map((part, partIndex) => {
                     const inputDef = getComponentInputDef(part.type)
                     const boundKey = (part.type === 'pushbutton' || part.type === 'pushbutton-6mm')
                       ? (sessionKeyBindings[part.id] ?? (typeof part.properties?.key === 'string' ? part.properties.key : ''))
                       : ''
+                    const enteringPart = entering.components.has(part.id)
+                    const enterDelay = 40 + Math.min(partIndex, 18) * 46
                     return (
                       <div
                         key={part.id}
                         ref={selected === part.id ? selectedElement : undefined}
-                        className={`hw-canvas-part ${selected === part.id ? 'selected' : ''}${dragPreview?.id === part.id ? ' is-dragging' : ''}${results?.running ? ' is-running' : ''}${canvasLocked ? ' is-locked' : ' is-movable'}${results?.running && inputDef?.clickOpensPanelDuringRun ? ' is-sensor-clickable' : ''}${activeInputPartId === part.id ? ' is-input-open' : ''}`}
-                        style={{ left: displayedPart(part).x, top: displayedPart(part).y, transform: `rotate(${part.rotation}deg)` }}
+                        className={`hw-canvas-part ${selected === part.id ? 'selected' : ''}${dragPreview?.id === part.id ? ' is-dragging' : ''}${results?.running ? ' is-running' : ''}${canvasLocked ? ' is-locked' : ' is-movable'}${results?.running && inputDef?.clickOpensPanelDuringRun ? ' is-sensor-clickable' : ''}${activeInputPartId === part.id ? ' is-input-open' : ''}${enteringPart ? ' is-entering' : ''}`}
+                        style={{ left: displayedPart(part).x, top: displayedPart(part).y, transform: `rotate(${part.rotation}deg)`, animationDelay: enteringPart ? `${enterDelay}ms` : undefined }}
                         onPointerDown={event => startPartDrag(part, event)}
                         onClick={() => {
                           if (results?.running && inputDef?.clickOpensPanelDuringRun) {
@@ -1589,7 +1637,7 @@ export function HardwareWorkspace({ fileListSlot, fileViewerSlot, filePanelHeade
 
           {activeView === 'circuit' && <div className="hw-floating-tools" aria-label="Canvas controls"><button aria-label="Pan canvas" aria-pressed={panMode} className={panMode ? 'hw-tool-active' : ''} onClick={() => setPanMode(v => !v)} title="Hand pan tool (or hold Space + drag)"><Hand size={14} /></button>{!canvasLocked && <button aria-label="Snap to grid" aria-pressed={snapToGrid} className={snapToGrid ? 'hw-tool-active' : ''} onClick={() => setSnapToGrid(v => !v)} title="Snap dragged parts to 10px grid (G, or hold Alt to bypass)"><Grid3x3 size={14} /></button>}<i /><button aria-label="Zoom out" onClick={() => setZoom(value => Math.max(.25, Math.round((value - .1) * 100) / 100))}><Minus size={15} /></button><button aria-label="Reset zoom" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button><button aria-label="Zoom in" onClick={() => setZoom(value => Math.min(2.5, Math.round((value + .1) * 100) / 100))}><Plus size={15} /></button><i /><button aria-label="Fit circuit" title="Fit circuit (F)" onClick={fitCanvas}><Maximize size={15} /></button><button aria-label="Reset canvas view" onClick={() => { setZoom(1); canvasViewport.current?.scrollTo({ left: 0, top: 0 }) }}><RefreshCw size={15} /></button>{interactiveParts.length > 0 && <><i /><button aria-pressed={Boolean(activeInputPart)} className={activeInputPart ? 'hw-inputs-btn-active' : ''} onClick={() => setActiveInputPartId(current => current ? null : interactiveParts[0].id)} title="Open live sensor & component input controls"><Sliders size={14} /><span>Inputs ({interactiveParts.length})</span></button></>}<button aria-pressed={simMode} className={simMode ? 'hw-sim-mode-active' : ''} onClick={() => setSimMode(value => !value)} title="Toggle simulation mode: locks component & wire editing so you can interact safely"><Play size={15} /><span>Sim mode</span></button><span className={results?.running ? 'hw-running' : ''}>{results?.running ? '● Running' : '○ Stopped'}</span></div>}
           </div>
-          <dialog ref={sketchDialog} className="hw-sketch-dialog" aria-label="Sketch firmware editor" onCancel={() => setSketchOpen(false)} onClose={() => setSketchOpen(false)}><section className="hw-firmware-panel"><div className="hw-panel-heading"><Code2 size={15} /> {project.firmware.filename}<span>{dirty ? 'Unsaved edits' : `Saved · r${project.firmware.revision}`}</span><button aria-label="Close Sketch" onClick={() => setSketchOpen(false)}><X size={16} /></button></div><div className="hw-code-editor"><div aria-hidden="true" className="hw-line-numbers">{source.split('\n').map((_, index) => <div key={index}>{index + 1}</div>)}</div><textarea aria-label="Firmware source" value={source} spellCheck={false} disabled={!!results?.running} onChange={event => { if (sourceRef.current === savedSource.current) draftRevision.current = projectRef.current?.revision ?? null; setSource(event.target.value); sourceRef.current = event.target.value }} onKeyDown={event => { if (event.key === 'Tab') { event.preventDefault(); const start = event.currentTarget.selectionStart; const end = event.currentTarget.selectionEnd; const next = source.slice(0, start) + '  ' + source.slice(end); if (sourceRef.current === savedSource.current) draftRevision.current = projectRef.current?.revision ?? null; setSource(next); sourceRef.current = next; const textarea = event.currentTarget; requestAnimationFrame(() => { textarea.setSelectionRange(start + 2, start + 2) }) } }} /></div><footer className="hw-sketch-footer"><span>Arduino C++ · Canonical server firmware</span><button aria-label="Save sketch" disabled={!!busy || !!results?.running} onClick={() => void perform('Saving firmware', async () => { await saveFirmwareSource(); setSketchOpen(false); setTab('circuit'); setNotice('Firmware saved to the canonical project.') })}><Save size={14} /> Save sketch</button></footer></section></dialog>
+          <dialog ref={sketchDialog} className="hw-sketch-dialog" aria-label="Sketch firmware editor" onCancel={() => setSketchOpen(false)} onClose={() => { setSketchOpen(false); setSketchFocused(false) }}><section className="hw-firmware-panel"><div className="hw-panel-heading"><Code2 size={15} /> {project.firmware.filename}<span>{dirty ? 'Unsaved edits' : `Saved · r${project.firmware.revision}`}</span><button aria-label="Close Sketch" onClick={() => setSketchOpen(false)}><X size={16} /></button></div><div className="hw-code-editor"><div aria-hidden="true" className="hw-line-numbers">{sketchSource.split('\n').map((_, index) => <div key={index}>{index + 1}</div>)}</div><textarea aria-label="Firmware source" value={sketchSource} spellCheck={false} disabled={!!results?.running} onFocus={() => { setSketchFocused(true); sketchTyping.skip() }} onBlur={() => setSketchFocused(false)} onChange={event => { if (sourceRef.current === savedSource.current) draftRevision.current = projectRef.current?.revision ?? null; setSource(event.target.value); sourceRef.current = event.target.value }} onKeyDown={event => { if (event.key === 'Tab') { event.preventDefault(); const start = event.currentTarget.selectionStart; const end = event.currentTarget.selectionEnd; const next = source.slice(0, start) + '  ' + source.slice(end); if (sourceRef.current === savedSource.current) draftRevision.current = projectRef.current?.revision ?? null; setSource(next); sourceRef.current = next; const textarea = event.currentTarget; requestAnimationFrame(() => { textarea.setSelectionRange(start + 2, start + 2) }) } }} /></div><footer className="hw-sketch-footer"><span>Arduino C++ · Canonical server firmware</span><button aria-label="Save sketch" disabled={!!busy || !!results?.running} onClick={() => void perform('Saving firmware', async () => { await saveFirmwareSource(); setSketchOpen(false); setTab('circuit'); setNotice('Firmware saved to the canonical project.') })}><Save size={14} /> Save sketch</button></footer></section></dialog>
           <dialog ref={scopeDialog} className="hw-scope-dialog" aria-label="Oscilloscope" onCancel={() => setScopeOpen(false)} onClose={() => setScopeOpen(false)}><div className="hw-panel-heading"><Waves size={16} /> Oscilloscope<button aria-label="Close Oscilloscope" onClick={() => setScopeOpen(false)}><X size={16} /></button></div>{oscilloscopeSlot ?? <div className="hw-schematic-empty"><Waves size={30} /><h2>Runtime instruments</h2><p>The host application provides the oscilloscope instrument. Real GPIO snapshots are available in Results.</p></div>}</dialog>
           <section className="hw-dock" data-open={consoleOpen} style={{ '--hw-dock': `${layout.dock}px` } as CSSProperties}>{consoleOpen && <div className="hw-resizer hw-resizer-row" data-active={resizing === 'dock'} role="separator" aria-orientation="horizontal" aria-label="Resize console height" onPointerDown={startResize('dock')} />}<nav aria-label="Output panels">{(['compiler', 'serial', 'plotter', 'results', 'tools', 'terminal', 'agent'] as const).map(value => <button key={value} aria-expanded={consoleOpen && dock === value} className={consoleOpen && dock === value ? 'active' : ''} onClick={() => { setDock(value); setConsoleOpen(true); if (value === 'agent') setLayout(previous => previous.dock >= 300 ? previous : { ...previous, dock: clamp(Math.round(window.innerHeight * .45), 300, 480) }) }}>{value === 'agent' ? <Bot size={13} /> : value === 'serial' || value === 'terminal' ? <Terminal size={13} /> : value === 'plotter' ? <Activity size={13} /> : value === 'compiler' ? <Wrench size={13} /> : value === 'results' ? <Zap size={13} /> : <Cpu size={13} />}{value === 'compiler' ? 'Compiler' : value === 'serial' ? 'Serial monitor' : value === 'plotter' ? 'Serial plotter' : value === 'results' ? 'Results' : value === 'tools' ? 'Tools' : value === 'agent' ? 'Agent' : 'Terminal'}</button>)}<span className="hw-dock-status">{busy && <LoaderCircle size={12} className="hw-spin" />}{busy || compiler?.status?.replaceAll('_', ' ')}</span><button className="hw-console-collapse" aria-label={consoleOpen ? 'Collapse console' : 'Expand console'} aria-expanded={consoleOpen} onClick={() => setConsoleOpen(!consoleOpen)}><ChevronDown size={14} /></button></nav>
             {consoleOpen && dock === 'compiler' && <div className="hw-dock-body"><div className="hw-output-actions"><button disabled={!!busy} onClick={() => void perform('Reading compiler errors', async () => { setCompiler(await command('read_compiler_errors') as CompilerResult) })}><RefreshCw size={12} /> Read diagnostics</button>{compiler?.artifact?.url && <a href={compiler.artifact.url} download>Download HEX</a>}</div><pre>{compiler ? [compiler.stdout, compiler.stderr, ...(compiler.errors ?? []).map(value => typeof value === 'string' ? value : JSON.stringify(value))].filter(Boolean).join('\n') || compiler.status : 'Ready when you are. Compile your sketch to create real Arduino firmware.\nCompilation does not start the simulator.'}</pre></div>}

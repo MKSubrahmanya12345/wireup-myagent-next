@@ -6,7 +6,11 @@
   "main": "electron/main.cjs",
   "scripts": {
     "backend": "bash scripts/run-backend.sh",
+    "agent": "bash langgraph-agent/run.sh",
     "dev:all": "concurrently -k -n backend,vite -c green,cyan \"npm run backend\" \"npm --prefix frontend run dev\"",
+    "dev:browser": "concurrently -k -n backend,agent,vite -c green,magenta,cyan \"npm run backend\" \"wait-on --timeout 60000 http-get://127.0.0.1:8000/api/health && npm run agent\" \"npm --prefix frontend run dev\"",
+    "dev:start": "concurrently -k -n backend,agent,vite,electron -c green,magenta,cyan,yellow \"npm run backend\" \"wait-on --timeout 60000 http-get://127.0.0.1:8000/api/health && npm run agent\" \"npm --prefix frontend run dev\" \"wait-on --timeout 60000 http-get://127.0.0.1:8000/api/health http-get://127.0.0.1:4097/health http://127.0.0.1:5173 && electron .\"",
+    "cli:install": "bash scripts/install-cli.sh",
     "installer": "electron installer --no-sandbox",
     "installer:build": "bash scripts/build-installer-tarball.sh",
     "installer:build:windows": "bash scripts/build-installer-windows.sh",

@@ -76,7 +76,7 @@ def _request(method: str, path: str, payload=None):
     except urllib.error.URLError as error:
         raise RuntimeError(
             f'Cannot reach the WireUp backend at {_base_url()}. Start it with '
-            f'`npm run dev:api` (or `npm run dev`) and retry. {error.reason}'
+            f'`wireup start` (or `npm run backend`) and retry. {error.reason}'
         ) from error
     except TimeoutError as error:
         raise RuntimeError('The WireUp backend did not answer before the MCP timeout.') from error
@@ -142,7 +142,7 @@ async def handle_message_async(message, call=call_backend):
     if method == 'initialize':
         params = message.get('params') or {}
         requested = params.get('protocolVersion')
-        protocol = requested if isinstance(requested, str) and requested else '2024-11-05'
+        protocol = requested if isinstance(requested, str) and requested else '2025-06-18'
         return _result(message_id, {
             'protocolVersion': protocol,
             'capabilities': {'tools': {'listChanged': False}},
@@ -201,28 +201,32 @@ def handle_message(message, call=call_backend):
 
 
 def main():
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            message = json.loads(line)
-        except ValueError:
-            response = _error(None, -32700, 'Parse error: expected one JSON object per line.')
-        else:
+    loop = asyncio.new_event_loop()
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
             try:
-                response = handle_message(message)
-            except Exception as error:  # never crash the transport
-                print(f'wireup-mcp: {error}', file=sys.stderr, flush=True)
-                response = _error(message.get('id') if isinstance(message, dict) else None,
-                                  -32603, f'Internal error: {error}')
-        if response is None:
-            continue
-        try:
-            sys.stdout.write(json.dumps(response, ensure_ascii=False, default=str) + '\n')
-            sys.stdout.flush()
-        except BrokenPipeError:
-            return
+                message = json.loads(line)
+            except ValueError:
+                response = _error(None, -32700, 'Parse error: expected one JSON object per line.')
+            else:
+                try:
+                    response = loop.run_until_complete(handle_message_async(message))
+                except Exception as error:  # never crash the transport
+                    print(f'wireup-mcp: {error}', file=sys.stderr, flush=True)
+                    response = _error(message.get('id') if isinstance(message, dict) else None,
+                                      -32603, f'Internal error: {error}')
+            if response is None:
+                continue
+            try:
+                sys.stdout.write(json.dumps(response, ensure_ascii=False, default=str) + '\n')
+                sys.stdout.flush()
+            except BrokenPipeError:
+                return
+    finally:
+        loop.close()
 
 
 if __name__ == '__main__':

@@ -30,6 +30,11 @@ META_DIR = PACKAGE_ROOT / '.metadata'
 BOM_PATH = META_DIR / 'com.nvidia.simready.packaging.bom.json'
 ROOT_USDS_PATH = META_DIR / 'com.nvidia.simready.root_usds.json'
 
+pytestmark = pytest.mark.skipif(
+    not PACKAGE_PATH.is_file(),
+    reason='A2212 SimReady asset package is not included in this checkout.',
+)
+
 
 def _sha(data):
     return hashlib.sha256(data).hexdigest()

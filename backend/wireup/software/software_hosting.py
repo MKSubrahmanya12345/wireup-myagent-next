@@ -1254,6 +1254,7 @@ async def get_software_workspace(
     *,
     enable: bool = False,
     user_id: str | None = None,
+    include_bundle: bool = True,
 ) -> dict[str, Any]:
     project = await _load_authorized_project(service, project_id, user_id)
     was_enabled = isinstance(project.get('software'), dict) and bool(project['software'].get('enabled'))
@@ -1268,7 +1269,7 @@ async def get_software_workspace(
         board=project['board'],
         baud_rate=software['baud_rate'],
         standalone=False,
-    )
+    ) if include_bundle else ''
     latest_hex = _latest_project_hex(project)
     sketch_baud = extract_sketch_baud_rate((project.get('firmware') or {}).get('source'))
     diag = read_software_diagnostics(project_id)
@@ -1304,7 +1305,9 @@ async def list_software_files(
     enable: bool = False,
     user_id: str | None = None,
 ) -> dict[str, Any]:
-    ws = await get_software_workspace(service, project_id, enable=enable, user_id=user_id)
+    ws = await get_software_workspace(
+        service, project_id, enable=enable, user_id=user_id, include_bundle=False,
+    )
     return {
         'project_id': ws['project_id'],
         'revision': ws['revision'],
@@ -1329,7 +1332,9 @@ async def read_software_file(
     user_id: str | None = None,
 ) -> dict[str, Any]:
     clean_path = validate_software_path(path)
-    ws = await get_software_workspace(service, project_id, enable=enable, user_id=user_id)
+    ws = await get_software_workspace(
+        service, project_id, enable=enable, user_id=user_id, include_bundle=False,
+    )
     if clean_path not in ws['files']:
         fail(404, f'Software file {clean_path!r} not found. Call list_software_files first.')
     content = ws['files'][clean_path]

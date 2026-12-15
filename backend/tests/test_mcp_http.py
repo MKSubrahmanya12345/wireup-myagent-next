@@ -59,7 +59,7 @@ def test_opencode_session_context_is_forwarded_to_tenant_resolver(client, monkey
 
     seen = []
 
-    async def dispatch(name, arguments, session_id=None):
+    async def dispatch(name, arguments, session_id=None, default_project_id=None):
         seen.append(session_id)
         return {'ok': True, 'result': {'session_id': session_id}}
 
@@ -142,7 +142,7 @@ def test_batch_reads_overlap_but_mutations_are_barriers_and_order_is_kept(client
     peak = 0
     events = []
 
-    async def dispatch(name, arguments, session_id=None):
+    async def dispatch(name, arguments, session_id=None, default_project_id=None):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
@@ -179,7 +179,7 @@ def test_batch_read_fanout_respects_the_configured_limit(client, monkeypatch):
     active = 0
     peak = 0
 
-    async def dispatch(name, arguments, session_id=None):
+    async def dispatch(name, arguments, session_id=None, default_project_id=None):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
@@ -271,3 +271,33 @@ def test_the_access_token_is_accepted_when_no_mcp_token_is_set(monkeypatch):
     monkeypatch.delenv('WIREUP_MCP_TOKEN', raising=False)
     monkeypatch.setenv('WIREUP_ACCESS_TOKEN', 'ingress-token')
     assert asyncio.run(require_local_or_token(FakeRequest(authorization='Bearer ingress-token'))) is None
+
+
+def test_delete_clears_aliased_meta_session_runtime(client):
+    init = client.post(ENDPOINT, json=rpc('initialize', {'protocolVersion': '2025-06-18'}))
+    http_session = init.headers['mcp-session-id']
+
+    created = client.post(ENDPOINT, json=rpc('tools/call', {
+        'name': 'create_project',
+        'arguments': {'name': 'Aliased session', 'board': 'arduino-uno'},
+        '_meta': {'ai.opencode/sessionID': 'ses_alias_test'},
+    }), headers={'mcp-session-id': http_session})
+    assert created.json()['result']['isError'] is False
+
+    deleted = client.delete(ENDPOINT, headers={'mcp-session-id': http_session})
+    assert deleted.status_code == 200
+
+    after = client.post(ENDPOINT, json=rpc('tools/call', {
+        'name': 'read_project',
+        'arguments': {},
+        '_meta': {'ai.opencode/sessionID': 'ses_alias_test'},
+    }), headers={'mcp-session-id': http_session})
+    assert after.json()['result']['isError'] is True
+    assert 'select or create a project' in after.json()['result']['content'][0]['text'].lower()
+
+
+def test_software_auto_enable_tools_are_not_in_parallel_read_list():
+    from backend.wireup.agent.mcp_http import READ_ONLY_TOOLS
+
+    assert 'list_software_files' not in READ_ONLY_TOOLS
+    assert 'read_software_file' not in READ_ONLY_TOOLS

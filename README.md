@@ -20,10 +20,15 @@ npm run backend             # creates .venv, installs backend/requirements.txt, 
 cd frontend && npm install && npm run dev
 ```
 
-`npm run dev:all` starts the backend and Vite together. The launch script creates an
+`npm run dev:start` (or the `wireup start` CLI after `npm run cli:install`) starts the full Dev Phase stack together: FastAPI backend (`:8000` with reload), LangGraph agent (`:4097`), Vite (`:5173`), and the Electron desktop window. `npm run dev:all` starts the backend and Vite together. The launch script creates an
 ignored `.venv` and defaults `DATABASE_URL` to a SQLite file in ignored `backend/data/`,
 so a fresh clone needs no external database. Copy `.env.example` to `.env` to override
 the port, database, auth or the optional split services.
+
+CLI shortcuts (after `npm run cli:install`):
+- `wireup start` (`--browser`, `--restart`) — Dev Phase from this repo
+- `wireup stop` / `wireup status` — stop or inspect Dev & Beta services
+- `wireup` / `wireup beta` — launch the installed Beta App (`~/.local/opt/wireup/bin/wireup`)
 
 Vite proxies `/api` and runtime WebSockets to `http://127.0.0.1:8000`. The backend owns
 projects, compilation and simulation; the frontend is only the 2D surface.
@@ -111,31 +116,48 @@ runs on the user's machine. The local agent forwards credentials to this gate
 once, mints its own signed cookie, and re-checks `/api/me` every ~2 minutes so
 a disabled account stops working while a hosted outage never locks anyone out.
 
-## Releases
+## Desktop release status
 
-Push a version tag (e.g. `v0.1.0`) or run either workflow manually from the
-Actions tab. Both workflows attach their assets to the **same release tag**
-(e.g. `v0.1.0`), so one Releases page has every installer:
+**Current checked-in release automation is not an all-OS release.** The
+Windows and Linux workflows build x64 artifacts. The generic Electron Builder
+config mentions more targets, but macOS and ARM64 do not have complete supported
+release pipelines. No installer build or live release was verified during the
+source review.
 
-- **Windows** (`release-windows.yml`): `WireUp-Windows-Installer-x64.zip` —
-  extract it and run `WireUp Installer.exe` (or `Install WireUp.cmd`). The
-  installer bundles the Electron app, Python runtime, backend, Arduino CLI
-  and OpenCode CLI.
-- **Linux** (`release-linux.yml`): `wireup-linux-mint-installer.tar.gz` —
-  extract it and run `./install.sh`. Same bundled payload for Linux.
-- **Linux double-click** (`release-linux.yml`):
-  `wireup-installer_1.0.0_amd64.deb` — download it, double-click it, and the
-  graphical installer opens in the background. No terminal is shown; the
-  package manager asks for your password.
+| Platform | Current workflow output | Status and caveats |
+|---|---|---|
+| Windows x64 | `WireUp-Windows-Installer-x64.zip` | Tagged/manual-publish builds require the Windows PFX secrets and verify the main installer/app Authenticode signatures. No signed release has been verified in this review. |
+| Debian/Ubuntu/Mint amd64 | `wireup-linux-mint-installer.tar.gz`, `WireUp-Installer`, and `wireup-installer_<version>_amd64.deb` | The `.deb` version is derived from the root and installer package versions; the control file now declares the GUI/runtime dependencies. Package build and clean-machine install still need CI verification. |
+| macOS arm64/x64 | None | Builder targets alone do not make a supported Mac installer. There is no Mac release workflow, Mac bootstrap path, Darwin update-manifest publication, or signing/notarization pipeline. |
+| Windows/Linux ARM64 | None | The generic Builder config declares ARM64, but the custom workflows/scripts build x64 and the Debian package declares `amd64`. |
 
-Both workflows build from this repo only (the backend is in-repo under
-`backend/`); no separate backend checkout is needed. Installed launchers run the
-LangGraph agent locally on `127.0.0.1:4097` beside the local backend and use the
-hosted `https://wireup-agent.onrender.com` **only** to verify email/password
-accounts and admin approval — no tools, projects, or model calls happen there.
+### Release tags and updates
 
-Each release also publishes a small `wireup-update-<platform>` bundle and an
-`update-manifest-<platform>.json`. The installed app's **Update** button checks
-that manifest, verifies the download, applies frontend/backend/agent code, and
-relaunches automatically — users never need to download a new installer. See
-`UPDATES.md` for the full release workflow.
+The canonical cross-platform path is to push one version tag (for example,
+`v0.1.27`); both Windows and Linux workflows are triggered from that tag and
+attach assets to that tag as **not latest**. After both OS workflows finish,
+run **Finalize desktop release** with the same tag; it checks for the required
+Windows and Linux assets, verifies their uploaded SHA-256 lists, and only then
+marks the release latest. A manual dispatch
+builds without publishing unless the operator supplies the same canonical
+`release_tag` input to both workflows. Both workflows validate that the tag
+matches the app and installer package versions.
+
+The Windows and Linux workflows publish their platform update bundle and
+manifest. The updater recognizes a Darwin manifest name, but no checked-in Mac
+workflow publishes it. Do not claim macOS in-app updates are available.
+
+Before calling these production installers, the team still needs clean-OS
+install/launch/update/rollback tests and the Windows signing secrets configured
+for a tagged release. The Windows workflow now fails closed without those secrets
+and verifies signatures; this source review did not run that signed pipeline. If
+Mac is added, it needs Developer ID signing + notarization/stapling. See
+[`docs/OS_RELEASE_READINESS.md`](docs/OS_RELEASE_READINESS.md) for the full
+matrix, mismatches, evidence and launch gates. For current artifacts, check the
+[GitHub Releases page](https://github.com/MKSubrahmanya12345/wireup-myagent/releases);
+this source review did not verify which assets are currently published.
+
+Installed launchers run the LangGraph agent locally on `127.0.0.1:4097` beside
+the local backend and use hosted `https://wireup-agent.onrender.com` only for
+account verification and admin approval — no tools, projects, or model calls
+happen there. See [`UPDATES.md`](UPDATES.md) for the update process.

@@ -288,8 +288,8 @@ async def wire_circuit(hwservice, project_id, args):
         if not validation['valid']:
             fail(400, {'message': 'Circuit wiring validation failed; no changes saved.', 'validation': validation})
         if added:
-            snapshot = {key: copy.deepcopy(project[key])
-                        for key in ('name', 'board', 'components', 'wires', 'firmware')}
+            snapshot = {key: copy.deepcopy(project.get(key, [] if key == 'libraries' else None))
+                        for key in ('name', 'board', 'components', 'wires', 'firmware', 'libraries')}
             candidate['_undo'] = (candidate['_undo'] + [snapshot])[-50:]
             candidate['revision'] += 1
             if candidate['compiler']:

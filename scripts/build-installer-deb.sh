@@ -11,10 +11,22 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${WIREUP_INSTALLER_OUT:-$ROOT/release/installer}"
 STAGE="$OUT/stage"
 DEB_ROOT="$OUT/deb-root"
-ARCHIVE="$OUT/wireup-installer_1.0.0_amd64.deb"
 
 log() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+
+command -v node >/dev/null 2>&1 || fail 'Node.js is required to read the application version.'
+APP_VERSION="$(node -e "process.stdout.write(require(process.argv[1]).version)" "$ROOT/package.json")"
+INSTALLER_VERSION="$(node -e "process.stdout.write(require(process.argv[1]).version)" "$ROOT/installer/package.json")"
+[[ "$APP_VERSION" == "$INSTALLER_VERSION" ]] || fail "App version ($APP_VERSION) and installer version ($INSTALLER_VERSION) differ."
+DEB_VERSION="${APP_VERSION//-/'~'}"
+[[ "$DEB_VERSION" =~ ^[0-9][A-Za-z0-9.+:~-]*$ ]] || fail "Version is not valid Debian package metadata: $DEB_VERSION"
+ARCHIVE="$OUT/wireup-installer_${DEB_VERSION}_amd64.deb"
+
+if [[ -n "${WIREUP_RELEASE_TAG:-}" ]]; then
+  TAG_VERSION="${WIREUP_RELEASE_TAG#v}"
+  [[ "$TAG_VERSION" == "$APP_VERSION" ]] || fail "Release tag $WIREUP_RELEASE_TAG does not match package version $APP_VERSION."
+fi
 
 command -v dpkg-deb >/dev/null 2>&1 || fail 'dpkg-deb is required to build the .deb package.'
 [[ -x "$ROOT/release/linux-unpacked/wireup-mcp" || "${WIREUP_SKIP_BUILD:-0}" != '1' ]] || fail 'Missing release/linux-unpacked/wireup-mcp; build it first.'
@@ -65,14 +77,14 @@ Terminal=false
 Categories=Development;Utility;
 EOF
 
-cat > "$DEB_ROOT/DEBIAN/control" <<'EOF'
+cat > "$DEB_ROOT/DEBIAN/control" <<EOF
 Package: wireup-installer
-Version: 1.0.0
+Version: $DEB_VERSION
 Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: WireUp <admin@wireup.space>
-Depends: bash, coreutils, procps, util-linux, libc-bin
+Depends: bash, coreutils, procps, util-linux, libc-bin, python3, python3-venv, python3-pip, curl, ca-certificates, tar, unzip, xz-utils, libgtk-3-0, libnss3, libasound2 | libasound2t64, libgbm1, libxss1, libxtst6, libx11-xcb1, libxcomposite1, libxdamage1, libxrandr2, libatk1.0-0 | libatk1.0-0t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, libatspi2.0-0 | libatspi2.0-0t64, libcups2 | libcups2t64, libdrm2, libxkbcommon0, libpango-1.0-0, libcairo2, libnotify4, libsecret-1-0, libglib2.0-0 | libglib2.0-0t64, libxshmfence1, libxext6, libxfixes3, libxi6, libdbus-1-3, libusb-1.0-0, fonts-liberation, iproute2, slirp4netns
 Description: WireUp desktop installer
  A graphical installer for the local WireUp hardware studio. It copies the
  bundled app, backend, and tools into per-user folders and creates a launcher.

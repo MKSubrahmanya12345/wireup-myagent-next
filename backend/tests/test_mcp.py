@@ -275,3 +275,53 @@ def test_production_mcp_workspace_tools_require_a_conversation_owner(tmp_path, m
         run(runtime.dispatch('create_project', {'name': 'No owner', 'board': 'arduino-uno'}))
     with pytest.raises(ValueError, match='tenant-bound'):
         run(runtime.dispatch('list_projects', {}))
+
+
+def test_fast_batch_search_add_components_and_wire_flow(runtime):
+    created = run(runtime.dispatch('create_project', {'name': 'Fast batch', 'board': 'unselected'}))
+    assert created['project']['board'] == 'unselected'
+
+    catalog = run(runtime.dispatch('search_components', {'queries': ['led', 'resistor'], 'limit': 5}))
+    assert set(catalog['results']) == {'led', 'resistor'}
+    assert any(item['id'] == 'led' for item in catalog['components'])
+    assert any(item['id'] == 'resistor' for item in catalog['components'])
+
+    placed = run(runtime.dispatch('add_components', {
+        'board': 'arduino-uno',
+        'components': [
+            {'type': 'resistor', 'id': 'r1', 'properties': {'value': '220'}},
+            {'type': 'led', 'id': 'd1'},
+        ],
+    }))
+    assert placed['board'] == 'arduino-uno'
+    assert placed['added'] == ['r1', 'd1']
+    assert {part['id'] for part in placed['components']} == {'board', 'r1', 'd1'}
+    rev_after_parts = placed['revision']
+
+    # Invalid batch leaves revision and components untouched (atomic)
+    with pytest.raises(Exception):
+        run(runtime.dispatch('add_components', {
+            'components': [
+                {'type': 'led', 'id': 'd2'},
+                {'type': 'no_such_part'},
+            ],
+        }))
+    assert runtime.service.get_project(runtime.project_id)['revision'] == rev_after_parts
+
+    wired = run(runtime.dispatch('wire_circuit', {'batch': [
+        {'from': {'component': 'board', 'pin': '13'}, 'to': {'component': 'r1', 'pin': '1'}},
+        {'from': {'component': 'r1', 'pin': '2'}, 'to': {'component': 'd1', 'pin': 'A'}},
+        {'from': {'component': 'd1', 'pin': 'C'}, 'to': {'component': 'board', 'pin': 'GND'}},
+    ]}))
+    assert len(wired['project']['wires']) == 3
+    assert run(runtime.dispatch('validate_circuit', {}))['valid'] is True
+
+
+def test_compile_attempts_reset_when_firmware_changes(runtime):
+    run(runtime.dispatch('create_project', {'name': 'Compile reset', 'board': 'arduino-uno'}))
+    runtime.compile_attempts = 4
+    with pytest.raises(ValueError, match='Compilation retry limit'):
+        run(runtime.dispatch('compile_firmware', {}))
+
+    run(runtime.dispatch('generate_firmware', {'source': 'void setup(){}void loop(){}'}))
+    assert runtime.compile_attempts == 0
