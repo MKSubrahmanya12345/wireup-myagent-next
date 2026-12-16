@@ -1004,7 +1004,7 @@ export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) 
       item.tools ? `${item.tools} tool${item.tools === 1 ? '' : 's'}` : '',
       item.tokens ? `${formatTokens(item.tokens)} tokens` : '',
     ].filter(Boolean)
-    return parts.length ? <div key={item.id} className="hw-ad-meta"><Check size={11} aria-hidden />{parts.join(' · ')}</div> : null
+    return parts.length ? <div key={item.id} className="hw-ad-meta"><Check size={11} aria-hidden />{parts.join(', ')}</div> : null
   }
 
   return (
@@ -1181,8 +1181,8 @@ export function AgentDock({ projectId, active, initialPrompt }: AgentDockProps) 
         </div>
         <div className="hw-ad-hint">
           {voiceError ? <span role="status" className="hw-ad-voice-error">{voiceError}</span> : listening ? <span role="status" className="hw-ad-listening">Listening… click the mic to stop</span> : null}
-          <span><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line{busy ? <> · <kbd>Esc</kbd> stop</> : null}</span>
-          <span>{health.tools ? `${health.tools} tools` : 'WireUp tools'} · {conversation.mode === 'plan' ? 'read-only' : 'can edit project'}</span>
+          <span><kbd>Enter</kbd> to send, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line{busy ? <>, <kbd>Esc</kbd> to stop</> : null}</span>
+          <span>{health.tools ? `${health.tools} tools` : 'WireUp tools'}, {conversation.mode === 'plan' ? 'read-only' : 'can edit the project'}</span>
         </div>
       </form>
     </div>

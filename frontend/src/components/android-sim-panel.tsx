@@ -394,10 +394,10 @@ export function AndroidSimPanel() {
       </div>
 
       <div className="border-t border-[#28292e] px-3 py-2 text-[9px] leading-relaxed text-[#8f929a]">
-        Drag/click the screen to use Android · right-click is Back · pull the shade above
+        Drag/click the screen to use Android, right-click is Back, pull the shade above
         <br />
         ESP32 short clicks drive Snake via WiFi → bridge; hold OK to switch tabs
-        {status?.controlMode ? ` · phone mode: ${status.controlMode}` : ''}
+        {status?.controlMode ? `, phone mode: ${status.controlMode}` : ''}
       </div>
     </div>
   )

@@ -136,7 +136,7 @@ export function ProjectToolsDialog({ projectId, projectName, revision, initialTa
 
       {tab === 'guide' && guide && <section>
         <div className="hw-tools-progress">
-          <div><b>{guide.completed}/{guide.total}</b> steps done · {guide.board}</div>
+          <div><b>{guide.completed}/{guide.total}</b> steps done on the {guide.board}</div>
           <div className="hw-tools-bar" aria-label={`${percent}% complete`}><i style={{ width: `${percent}%` }} /></div>
         </div>
         {guide.phases.map((phase, index) => <div key={phase.id} className="hw-tools-phase">
@@ -158,7 +158,7 @@ export function ProjectToolsDialog({ projectId, projectName, revision, initialTa
 
       {tab === 'parts' && bom && <section>
         <div className="hw-tools-total">
-          <div><span>Estimated cost</span><b>{money(bom.total_usd)}</b><small>{bom.total_parts} parts · {bom.estimate_note}</small></div>
+          <div><span>Estimated cost</span><b>{money(bom.total_usd)}</b><small>{bom.total_parts} parts. {bom.estimate_note}</small></div>
           <button onClick={() => saveBlob(bom.csv, `${slug(projectName)}-bom.csv`, 'text/csv')}><Download size={14} /> CSV</button>
         </div>
         <table className="hw-tools-table">
@@ -180,7 +180,7 @@ export function ProjectToolsDialog({ projectId, projectName, revision, initialTa
           <div>
             <h3>{!latest ? 'Not proven yet' : latest.verified ? (proof.stale ? 'Passed — but the design changed since' : 'Proven in simulation') : 'Test failed'}</h3>
             <p>{!latest ? 'Let the agent write a closed-loop testbench for this circuit and run it on the real emulated board.'
-              : `${latest.steps_passed}/${latest.steps_total} steps passed · ${timeAgo(latest.ran_at)}${latest.firmware_revision ? ` · firmware r${latest.firmware_revision}` : ''}`}</p>
+              : `${latest.steps_passed}/${latest.steps_total} steps passed ${timeAgo(latest.ran_at)}${latest.firmware_revision ? `, firmware revision ${latest.firmware_revision}` : ''}`}</p>
           </div>
           <button className="hw-tools-primary" onClick={proveIt}><BadgeCheck size={15} />{latest ? 'Prove it again' : 'Prove it'}</button>
         </div>
@@ -192,8 +192,8 @@ export function ProjectToolsDialog({ projectId, projectName, revision, initialTa
                 <strong>{String(step.name ?? step.description ?? `Step ${index + 1}`)}</strong>
                 {(step.assertions ?? []).map((assertion, i) => <p key={i} data-ok={assertion.ok}>
                   {assertion.ok ? '✓' : '✗'} {String(assertion.message ?? `${assertion.type ?? 'check'} ${assertion.pin ?? assertion.target ?? ''}`)}
-                  {assertion.expected !== undefined && <span> · expected <code>{JSON.stringify(assertion.expected)}</code></span>}
-                  {assertion.measured !== undefined && <span> · measured <code>{JSON.stringify(assertion.measured)}</code></span>}
+                  {assertion.expected !== undefined && <span>, expected <code>{JSON.stringify(assertion.expected)}</code></span>}
+                  {assertion.measured !== undefined && <span>, measured <code>{JSON.stringify(assertion.measured)}</code></span>}
                 </p>)}
                 {typeof step.serial_delta === 'string' && step.serial_delta.trim() && <pre>{step.serial_delta.trim().slice(0, 600)}</pre>}
               </div>
@@ -203,7 +203,7 @@ export function ProjectToolsDialog({ projectId, projectName, revision, initialTa
           {latest.remediation && <p className="hw-tools-muted">{latest.remediation}</p>}
           {latest.scope && <p className="hw-tools-scope">{latest.scope}</p>}
           <button className="hw-tools-secondary" onClick={() => saveBlob(JSON.stringify(latest, null, 2), `${slug(projectName)}-test-report.json`, 'application/json')}><Download size={13} /> Download report</button>
-          {proof.history.length > 1 && <div className="hw-tools-history"><h4>History</h4>{proof.history.slice().reverse().map((run, index) => <span key={index} data-ok={run.verified}>{run.verified ? 'PASS' : 'FAIL'} {run.steps_passed}/{run.steps_total} · {timeAgo(run.ran_at)}</span>)}</div>}
+          {proof.history.length > 1 && <div className="hw-tools-history"><h4>History</h4>{proof.history.slice().reverse().map((run, index) => <span key={index} data-ok={run.verified}>{run.verified ? 'PASS' : 'FAIL'} {run.steps_passed}/{run.steps_total}, {timeAgo(run.ran_at)}</span>)}</div>}
         </>}
         <button className="hw-tools-refresh" onClick={() => void load('proof')} aria-label="Refresh test report"><RefreshCw size={12} /> Refresh</button>
       </section>}

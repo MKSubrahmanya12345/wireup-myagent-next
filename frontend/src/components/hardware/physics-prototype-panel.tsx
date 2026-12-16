@@ -186,7 +186,7 @@ export function PhysicsPrototypePanel({ projectId, projectName, board, onNotice,
           <div className="pp-list-head"><h4>Existing prototypes</h4><button className="pp-ghost" onClick={() => void load(true)}><RefreshCw size={13} /></button></div>
           {prototypes.length === 0 && <p className="pp-muted">No prototypes yet. Create one from the current project.</p>}
           {prototypes.map(p => <button key={p.id} className={`pp-proto-item ${selectedId === p.id ? 'active' : ''}`} onClick={() => setSelectedId(p.id)}>
-            <div><strong>{p.name}</strong><span>{p.template} · {p.status}</span></div>
+            <div><strong>{p.name}</strong><span>{p.template}, {p.status}</span></div>
             <span className={`pp-status pp-status-${p.status}`}>{p.status}</span>
           </button>)}
         </div>
@@ -198,7 +198,7 @@ export function PhysicsPrototypePanel({ projectId, projectName, board, onNotice,
           <header className="pp-main-head">
             <div>
               <h3><FlaskConical size={15} /> {selected.name}</h3>
-              <p>Template: <b>{selected.template}</b> · Status: <b>{selected.status}</b> · Manifest rev {String(manifest?.project_revision ?? '—')} · {signals.length} signals</p>
+              <p>Template <b>{selected.template}</b>, status <b>{selected.status}</b>, manifest revision {String(manifest?.project_revision ?? 'none')}, {signals.length} signals</p>
             </div>
             <div className="pp-actions">
               <button className="pp-ghost" onClick={() => void copyMcpHint()}><Copy size={14} /> MCP hint</button>
@@ -218,7 +218,7 @@ export function PhysicsPrototypePanel({ projectId, projectName, board, onNotice,
               <div className="pp-signal-list">
                 {signals.length === 0 && <p className="pp-muted">No signals inferred yet. Wire components in the circuit and refresh manifest.</p>}
                 {signals.slice(0, 30).map((s, i) => <div key={`${s.name}-${i}`} className="pp-signal">
-                  <div><strong>{String(s.name)}</strong><span>{String(s.component_id || '')} · {String(s.pin || '')}</span></div>
+                  <div><strong>{String(s.name)}</strong><span>{String(s.component_id || '')}.{String(s.pin || '')}</span></div>
                   <div className="pp-signal-meta"><code>{String(s.direction)}</code><code>{String(s.signal_type)}</code></div>
                 </div>)}
               </div>

@@ -20,6 +20,7 @@ Remove these on sight:
 - **Hard offset "neo-brutal" shadows** (`4px 4px 0 #000`) and 2px black outlines.
 - **Fake affordances.** `↗` arrows on internal links. Four icon buttons on every card. Emoji as icons.
 - **Centred hero plus three cards** as a default layout. Taglines that say nothing ("A little spark. A big possibility.").
+- **Dot-separated word strings** (`Circuit · firmware · physics`, `Saved · r12`, `Early access · Windows · macOS`). Write a sentence or a comma list instead (`Early access for Windows, macOS and Linux`, `Saved, revision 12`). No `●`/`○` glyph dots as status either.
 - **Animation for its own sake.** Looping shimmer, typewriter or handwriting effects, bouncing icons, parallax.
 
 ## 2. Type

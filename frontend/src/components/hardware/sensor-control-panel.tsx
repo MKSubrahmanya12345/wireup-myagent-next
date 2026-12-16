@@ -451,7 +451,7 @@ export function SensorControlPanel({
           </div>
           <span className="hw-sensor-popup-sub">
             <code>{part.id}</code>
-            {def.subtitle ? ` · ${def.subtitle}` : ''}
+            {def.subtitle ? `, ${def.subtitle}` : ''}
           </span>
         </div>
         <div className="hw-sensor-popup-actions">

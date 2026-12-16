@@ -21,6 +21,7 @@ const rules = [
   [/[\u{1F300}-\u{1FAFF}\u{2728}\u{1F680}]/u, 'emoji used as an icon'],
   [/backdrop-filter:\s*blur\((4[0-9]|[5-9]\d)px/i, 'heavy glassmorphism blur'],
   [/\bbox-shadow:[^;]*0 0 \d{2,}px[^;]*(#[0-9a-f]{3,8}|rgba?\()/i, 'neon glow shadow'],
+  [/\S \u00b7 \S|[\u25cf\u25cb] /, 'dot-separated words or glyph status dots (use a sentence or commas)'],
   [/Lorem ipsum|Unlock the power|Supercharge|Revolutionize|seamless(ly)?\b/i, 'filler marketing copy'],
 ]
 

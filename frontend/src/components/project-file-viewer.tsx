@@ -290,7 +290,7 @@ export function ProjectFileContent() {
         {activeFile && language === 'cpp' && <span className="pfv-compile-badge">Compiled</span>}
         {typing && <span className="pfv-save-state typing" aria-live="polite">Agent typing…</span>}
         {activeFile && saving && <span className="pfv-save-state saving">Saving…</span>}
-        {activeFile && !saving && dirty && <span className="pfv-save-state dirty">Unsaved · Ctrl+S</span>}
+        {activeFile && !saving && dirty && <span className="pfv-save-state dirty">Unsaved, press Ctrl+S</span>}
         {activeFile && !saving && !dirty && !typing && content && <span className="pfv-save-state saved">Saved</span>}
         {activeFile && <span className="pfv-language" title="Editable — press Ctrl+S to save">{language === 'text' ? 'Text' : language === 'cpp' ? 'C++' : language}</span>}
       </header>

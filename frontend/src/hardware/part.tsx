@@ -57,5 +57,5 @@ export function HardwarePart({ part, runtime, pinsChanged }: {
       runtime?.updateComponentProperties(part.id, part.properties)
     }
   }, [part.id, part.properties, runtime])
-  return <div className="hw-part-element" ref={host}>{unavailable && <div className="hw-unavailable">{part.type}<small>Element unavailable · placement only</small></div>}</div>
+  return <div className="hw-part-element" ref={host}>{unavailable && <div className="hw-unavailable">{part.type}<small>Element unavailable, placement only</small></div>}</div>
 }

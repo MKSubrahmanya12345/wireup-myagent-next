@@ -105,7 +105,7 @@ export function PhysicsView({ runtime, project, running }: Props) {
     <div className="phys-root">
       <div className="phys-stage" ref={host} data-push={pushMode} onPointerMove={e => onPointer(e, 'move')} onPointerDownCapture={e => onPointer(e, 'down')} onPointerLeave={() => { renderer.current?.setHighlight(null); setHover(null) }}>
         <div className="phys-toolbar" role="toolbar" aria-label="3D view">
-          <span className={`phys-clock${running ? ' is-running' : ''}${live.brownout ? ' is-brownout' : ''}`}>{live.brownout ? 'BROWN-OUT' : running ? '● Live' : freeRun ? '● Physics only' : '○ Paused'} · {live.time.toFixed(2)} s</span>
+          <span className={`phys-clock${running ? ' is-running' : ''}${live.brownout ? ' is-brownout' : ''}`}>{live.brownout ? 'Brown-out' : running ? 'Live' : freeRun ? 'Physics only' : 'Paused'} at {live.time.toFixed(2)} s</span>
           {!running && <button onClick={() => setFreeRun(v => !v)} aria-pressed={freeRun} title="Run the world without firmware (motors limp)">{freeRun ? <Pause size={14} /> : <Play size={14} />}<span>{freeRun ? 'Pause' : 'Physics only'}</span></button>}
           <button onClick={() => runtime?.resetPhysics()} title="Put every body back where the world starts"><RotateCcw size={14} /><span>Reset world</span></button>
           <i />
@@ -127,7 +127,7 @@ export function PhysicsView({ runtime, project, running }: Props) {
 
       <aside className="phys-side" aria-label="Physics instruments">
         <header>
-          <div><strong>{project.physics.world_xml.match(/<mujoco[^>]*model="([^"]+)"/)?.[1] ?? 'Physics world'}</strong><span>{sim.world.summary.total_mass_kg} kg · {sim.world.summary.counts.bodies} bodies · {sim.world.summary.counts.joints} joints</span></div>
+          <div><strong>{project.physics.world_xml.match(/<mujoco[^>]*model="([^"]+)"/)?.[1] ?? 'Physics world'}</strong><span>{sim.world.summary.total_mass_kg} kg, {sim.world.summary.counts.bodies} bodies, {sim.world.summary.counts.joints} joints</span></div>
           {problems > 0 && <span className="phys-badge is-warn" title="Wiring and model warnings"><AlertTriangle size={12} />{problems}</span>}
         </header>
         <nav className="phys-tabs" role="tablist"><TabIndicator />
@@ -147,7 +147,7 @@ export function PhysicsView({ runtime, project, running }: Props) {
                   <span>{r.label}</span>
                   <meter min={0} max={r.nominal_v} low={r.nominal_v * 0.8} optimum={r.nominal_v} value={r.voltage_v} />
                   <b className={r.voltage_v < r.nominal_v * 0.85 ? 'is-bad' : ''}>{r.voltage_v.toFixed(2)} V</b>
-                  <em>{r.load_a.toFixed(2)} A{r.tripped ? ' · TRIPPED' : ''}</em>
+                  <em>{r.load_a.toFixed(2)} A{r.tripped ? ', tripped' : ''}</em>
                 </div>
               ))}
             </section>
@@ -158,7 +158,7 @@ export function PhysicsView({ runtime, project, running }: Props) {
                   const r = a as Record<string, unknown>
                   return <tr key={String(r.component)}>
                     <th title={String(r.model)}>{String(r.component)}<small>{String(r.joint)}</small></th>
-                    <td>{r.kind === 'servo' ? `${num(r.angle_deg, 0)}${r.unit} → ${r.target_deg === null ? '—' : num(r.target_deg, 0)}${r.unit}` : r.kind === 'dc_motor' ? `${num(r.speed_rpm, 0)} rpm · ${num(r.voltage_v, 1)} V` : `${num(r.angle_deg, 0)}° · ${r.steps} st`}</td>
+                    <td>{r.kind === 'servo' ? `${num(r.angle_deg, 0)}${r.unit} → ${r.target_deg === null ? '—' : num(r.target_deg, 0)}${r.unit}` : r.kind === 'dc_motor' ? `${num(r.speed_rpm, 0)} rpm at ${num(r.voltage_v, 1)} V` : `${num(r.angle_deg, 0)}°, ${r.steps} steps`}</td>
                     <td>{num(r.torque_nm, 3)} N·m</td>
                     <td className={(r.stalled || r.shutdown || Number(r.skipped)) ? 'is-bad' : ''}>{num(Math.abs(Number(r.current_a)), 2)} A{r.stalled ? ' STALL' : r.shutdown ? ' OFF' : Number(r.skipped) ? ' SKIP' : ''}</td>
                   </tr>

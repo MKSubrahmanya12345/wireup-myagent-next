@@ -290,15 +290,15 @@ export class WorldRenderer {
     if (!live) {
       const sensor = this.sim.liveSensors().find(s => s.component === component)
       const value = sensor?.values.value
-      return typeof value === 'number' ? `${component} · ${value}` : component
+      return typeof value === 'number' ? `${component}, ${value}` : component
     }
     const amps = typeof live.current_a === 'number' ? `${Math.abs(live.current_a).toFixed(2)} A` : ''
     if (live.kind === 'servo') {
       const angle = deg(live.angle_deg), target = live.target_deg === null ? '—' : deg(live.target_deg)
-      return `${component} ${angle}${live.unit} → ${target}${live.unit} · ${amps}${live.stalled ? ' · STALL' : ''}`
+      return `${component} ${angle}${live.unit} → ${target}${live.unit}, ${amps}${live.stalled ? ', stalled' : ''}`
     }
-    if (live.kind === 'dc_motor') return `${component} ${Number(live.speed_rpm).toFixed(0)} rpm · ${Number(live.voltage_v).toFixed(1)} V · ${amps}${live.shutdown ? ' · SHUTDOWN' : ''}`
-    return `${component} ${deg(live.angle_deg)}° · ${live.steps} steps${Number(live.skipped) ? ` · ${live.skipped} skipped` : ''}`
+    if (live.kind === 'dc_motor') return `${component} ${Number(live.speed_rpm).toFixed(0)} rpm, ${Number(live.voltage_v).toFixed(1)} V, ${amps}${live.shutdown ? ', SHUTDOWN' : ''}`
+    return `${component} ${deg(live.angle_deg)}°, ${live.steps} steps${Number(live.skipped) ? `, ${live.skipped} skipped` : ''}`
   }
 
   private drawContacts() {

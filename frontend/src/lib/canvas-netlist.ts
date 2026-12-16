@@ -152,7 +152,7 @@ export function traceHighlightedNet(
   return {
     wireIds,
     endpoints,
-    summary: `${railHint} · ${endpoints.size} pin${endpoints.size === 1 ? '' : 's'}`,
+    summary: `${railHint}, ${endpoints.size} pin${endpoints.size === 1 ? '' : 's'}`,
   }
 }
 

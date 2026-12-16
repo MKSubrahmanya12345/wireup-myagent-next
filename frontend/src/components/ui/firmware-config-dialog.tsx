@@ -76,7 +76,7 @@ export function FirmwareConfigDialog({
       const visible = !field.sensitive || revealed[field.id] === true
       return <section className="hw-config-field" key={field.id} aria-label={field.label}>
         <div className="hw-config-field-head">
-          <label htmlFor={`config-${field.id}`}><strong>{field.label}</strong><small>{field.name} · line {field.line} · {field.kind.replaceAll('-', ' ')}{field.sensitive && field.configured ? ' · saved in sketch' : ''}</small></label>
+          <label htmlFor={`config-${field.id}`}><strong>{field.label}</strong><small>{field.name}, line {field.line}, {field.kind.replaceAll('-', ' ')}{field.sensitive && field.configured ? ', saved in sketch' : ''}</small></label>
           <button
             type="button"
             className="hw-config-info"

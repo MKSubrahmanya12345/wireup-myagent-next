@@ -88,7 +88,7 @@ export function EspNetworkDialog({ projectId, board, running, onClose }: { proje
     </section>
     <section className="esp-wifi-activity" aria-label="Wi-Fi packet activity">
       <strong>Packet activity</strong>
-      <p>TX {traffic.txPackets} · RX {traffic.rxPackets} · dropped batches {traffic.droppedPackets}</p>
+      <p>TX {traffic.txPackets}, RX {traffic.rxPackets}, dropped batches {traffic.droppedPackets}</p>
       {traffic.recentPackets.length > 0 && <ol aria-label="Wi-Fi packet log">
         {traffic.recentPackets.map((packet, index) => <li key={`${packet.timestamp}-${index}`}>
           <time>{new Date(packet.timestamp).toLocaleTimeString()}</time>{' '}
