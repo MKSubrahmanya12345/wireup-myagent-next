@@ -134,6 +134,7 @@ source review.
 | Debian/Ubuntu/Mint amd64 | `wireup-linux-mint-installer.tar.gz`, `WireUp-Installer`, and `wireup-installer_<version>_amd64.deb` | The `.deb` version is derived from the root and installer package versions; the control file now declares the GUI/runtime dependencies. Package build and clean-machine install still need CI verification. |
 | macOS arm64/x64 | `WireUp-macOS-arm64.dmg`, `WireUp-macOS-x64.dmg` | DMG drag-to-Applications installer workflow added (`release-macos.yml`). Unsigned by default unless Apple signing/notarization secrets are configured. Needs clean-mac install/launch verification. |
 | Windows/Linux ARM64 | None | The generic Builder config declares ARM64, but the custom workflows/scripts build x64 and the Debian package declares `amd64`. |
+| Android arm64 / x86_64 | `WireUp-Android-arm64-v8a.apk`, `WireUp-Android-x86_64.apk` | `release-android.yml`. The app carries its own Linux environment (Ubuntu under proot, like Termux) that runs the backend, local agent, opencode and arduino-cli on the phone. The x86_64 APK is tested end to end in an emulator in CI. See [`android/README.md`](android/README.md). |
 
 ### Release tags and updates
 

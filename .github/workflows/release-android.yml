@@ -1,0 +1,288 @@
+name: Release Android APK
+
+# Builds the Android app: the same React UI as the desktop apps, plus a
+# built-in Linux environment (Ubuntu under proot, like Termux's proot-distro)
+# that runs the backend, the local agent, opencode and arduino-cli on the
+# phone. Produces an arm64 APK for phones and an x86_64 APK that is tested
+# end to end in an Android emulator before anything is published.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to attach the APKs to (for example v0.1.33). Leave blank to build without publishing.
+        required: false
+        type: string
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/release-android.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wireup-android-${{ inputs.release_tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  WIREUP_ARDUINO_VERSION: '1.6.0'
+  WIREUP_OPENCODE_VERSION: '2.2.3'
+  WIREUP_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag || '' }}
+  # Same as the desktop builds: the installed app talks to the local agent on
+  # 127.0.0.1:4097, which runs inside the phone's Linux environment.
+  VITE_AGENT_BASE_URL: ''
+
+jobs:
+  web:
+    name: Build the web UI
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Read and check the app version
+        id: version
+        shell: bash
+        run: |
+          VERSION="$(node -e "process.stdout.write(require('./package.json').version)")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ -n "$WIREUP_RELEASE_TAG" ]; then
+            [[ "$WIREUP_RELEASE_TAG" == v* ]] || { echo "Release tag must use the vX.Y.Z form"; exit 1; }
+            test "${WIREUP_RELEASE_TAG#v}" = "$VERSION" || { echo "Release tag $WIREUP_RELEASE_TAG does not match package version $VERSION"; exit 1; }
+          fi
+
+      - name: Build frontend
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 3
+
+  rootfs:
+    name: Build Linux environment (${{ matrix.arch }})
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install the UI server's runtime dependency (ws)
+        run: npm ci --omit=dev --ignore-scripts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: Build, smoke-test and export the rootfs
+        run: bash android/scripts/build-rootfs.sh ${{ matrix.arch }} dist "out/rootfs-${{ matrix.arch }}.tar.xz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-${{ matrix.arch }}
+          path: out/rootfs-${{ matrix.arch }}.tar.xz
+          compression-level: 0
+          retention-days: 3
+
+  apk:
+    name: Build APK (${{ matrix.abi }})
+    needs: [web, rootfs]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            arch: arm64
+          - abi: x86_64
+            arch: amd64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y patchelf
+
+      - name: Fetch proot for ${{ matrix.abi }}
+        run: bash android/scripts/fetch-proot.sh ${{ matrix.abi }} runtime/jniLibs
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rootfs-${{ matrix.arch }}
+          path: runtime/assets/wireup-runtime
+
+      - name: Stage the runtime assets
+        shell: bash
+        run: |
+          cd runtime/assets/wireup-runtime
+          mv "rootfs-${{ matrix.arch }}.tar.xz" rootfs.tar.xz
+          echo "${{ needs.web.outputs.version }}+${GITHUB_SHA::12}-${{ matrix.arch }}" > version.txt
+          cat version.txt
+          ls -lh
+
+      - name: Set up signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/wireup-release.jks"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "Signing with the release keystore from repository secrets."
+          else
+            # No release key configured: sign with a throwaway key made for
+            # this run. The APK installs fine, but a later build signed with
+            # a different key cannot update it in place (uninstall first).
+            PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -noprompt -keystore "$KS" -storepass "$PASS" -keypass "$PASS" \
+              -alias wireup -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=WireUp CI build"
+            echo "ANDROID_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=wireup" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; this APK is signed with a one-off CI key."
+          fi
+          echo "ANDROID_KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: |
+          gradle -p android --no-daemon assembleRelease \
+            -PwireupRuntimeDir="$GITHUB_WORKSPACE/runtime" \
+            -PwireupAbi=${{ matrix.abi }} \
+            -PwireupVersion=${{ needs.web.outputs.version }}
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk "out/WireUp-Android-${{ matrix.abi }}.apk"
+          cp runtime/jniLibs/${{ matrix.abi }}.versions.txt "out/proot-${{ matrix.abi }}.txt"
+          rm -f "$ANDROID_KEYSTORE_PATH"
+          ls -lh out
+
+      - name: Check the APK
+        run: |
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$BT/apksigner" verify --print-certs "out/WireUp-Android-${{ matrix.abi }}.apk" | head -5
+          "$BT/aapt2" dump badging "out/WireUp-Android-${{ matrix.abi }}.apk" | head -3
+          unzip -l "out/WireUp-Android-${{ matrix.abi }}.apk" | grep -E "lib/${{ matrix.abi }}/libproot.so|wireup-runtime/rootfs.tar.xz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.abi }}
+          path: out/*
+          compression-level: 0
+          retention-days: 7
+
+  emulator-test:
+    name: Test in an Android emulator (x86_64)
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-x86_64
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+
+      - name: Run WireUp in the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          ram-size: 4096M
+          disk-size: 10G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: bash android/scripts/emulator-smoke.sh apk/WireUp-Android-x86_64.apk emulator-out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-test-results
+          path: emulator-out
+          retention-days: 7
+
+  publish:
+    name: Publish to the GitHub release
+    needs: [web, apk, emulator-test]
+    if: needs.web.result == 'success' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: apk-*
+          path: out
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd out
+          sha256sum WireUp-Android-*.apk > SHA256SUMS-android.txt
+          cat SHA256SUMS-android.txt
+
+      - name: Attach to the release
+        if: env.WIREUP_RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if ! gh release view "$WIREUP_RELEASE_TAG" >/dev/null 2>&1; then
+            # Same as the desktop workflows: assets land as not-latest, and
+            # finalize-desktop-release.yml marks the release latest.
+            gh release create "$WIREUP_RELEASE_TAG" --title "WireUp $WIREUP_RELEASE_TAG" --generate-notes --latest=false
+          fi
+          gh release upload "$WIREUP_RELEASE_TAG" --clobber \
+            out/WireUp-Android-arm64-v8a.apk \
+            out/WireUp-Android-x86_64.apk \
+            out/SHA256SUMS-android.txt

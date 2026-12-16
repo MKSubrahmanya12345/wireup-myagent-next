@@ -1,0 +1,95 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The Linux environment and proot binaries are produced by
+// android/scripts/build-rootfs.sh and fetch-proot.sh (see the
+// release-android workflow) into a runtime folder with this layout:
+//   <wireupRuntimeDir>/assets/wireup-runtime/{rootfs.tar.xz,version.txt}
+//   <wireupRuntimeDir>/jniLibs/<abi>/lib{proot,proot-loader,talloc}.so
+def runtimeDir = providers.gradleProperty('wireupRuntimeDir').orNull
+def targetAbi = providers.gradleProperty('wireupAbi').getOrElse('arm64-v8a')
+def appVersion = providers.gradleProperty('wireupVersion').getOrElse('0.0.0')
+def v = (appVersion.tokenize('.-') + ['0', '0', '0']).take(3).collect { it.isInteger() ? it.toInteger() : 0 }
+// One version code per ABI so arm64 and x86_64 builds can both be installed
+// over older ones of the same ABI.
+def abiDigit = targetAbi == 'x86_64' ? 2 : 1
+def computedVersionCode = ((v[0] * 10000 + v[1] * 100 + v[2]) * 10) + abiDigit
+
+def keystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+
+android {
+    namespace 'com.wireup.android'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.wireup.android'
+        minSdk 26
+        // Kept at 28 on purpose, like Termux: Android 10+ forbids apps that
+        // target API 29+ from executing files they unpacked into their own
+        // data folder, which is exactly what a built-in Linux environment
+        // does. Sideloaded APKs that target 28 install on current Android.
+        //noinspection ExpiredTargetSdkVersion
+        targetSdk 28
+        versionCode computedVersionCode
+        versionName appVersion
+        ndk {
+            abiFilters targetAbi
+        }
+    }
+
+    signingConfigs {
+        if (keystorePath) {
+            release {
+                storeFile file(keystorePath)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystorePath ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    sourceSets {
+        main {
+            if (runtimeDir) {
+                assets.srcDirs += "${runtimeDir}/assets"
+                jniLibs.srcDirs += "${runtimeDir}/jniLibs"
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // proot must exist as a real file in nativeLibraryDir to be run.
+            useLegacyPackaging true
+        }
+    }
+
+    androidResources {
+        // The rootfs is already xz-compressed; storing it lets the app
+        // stream it straight from the APK.
+        noCompress += ['xz']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation 'org.apache.commons:commons-compress:1.27.1'
+    implementation 'org.tukaani:xz:1.10'
+}
