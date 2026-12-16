@@ -93,3 +93,8 @@
 .wu-tab-indicator.is-ready { transition: transform var(--d-slide) var(--ease-spring), width var(--d-slide) var(--ease-spring), opacity var(--d-hover) var(--ease-out); }
 :has(> .wu-tab-indicator) { position: relative; isolation: isolate; }
 :has(> .wu-tab-indicator) > :not(.wu-tab-indicator) { position: relative; z-index: 1; }
+
+/* Scrollbars hidden everywhere; scrolling (wheel, touch, keys) still works. */
+*, *::before, *::after { scrollbar-width: none !important; -ms-overflow-style: none !important; }
+*::-webkit-scrollbar, *::-webkit-scrollbar-track, *::-webkit-scrollbar-thumb, *::-webkit-scrollbar-corner { display: none !important; width: 0 !important; height: 0 !important; background: transparent !important; }
+.monaco-scrollable-element > .scrollbar, .monaco-editor .decorationsOverviewRuler { display: none !important; }
