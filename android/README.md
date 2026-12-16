@@ -50,7 +50,7 @@ environment and Open in browser (the UI also works in Chrome at
    (`android/scripts/build-rootfs.sh`, `android/rootfs/Dockerfile`), then
    starts it and runs `android/scripts/smoke-test.py`: backend, agent, UI
    server, a project terminal, and `opencode --version` inside that terminal;
-3. fetches Termux's Android builds of `proot` and `libtalloc`
+3. fetches Termux's Android builds of `proot`, `libtalloc` and `libandroid-shmem`
    (`android/scripts/fetch-proot.sh`) and builds the APK with Gradle;
 4. installs the x86_64 APK in an Android emulator and runs the same smoke test
    against the real app;
@@ -99,10 +99,11 @@ deletes the app's projects).
 
 ## Licences of bundled components
 
-- `proot` (GPL-2.0-or-later) and `libtalloc` (LGPL-3.0-or-later) are Termux's
-  unmodified Android builds, only renamed (and `libtalloc`'s soname patched)
-  so Android can run them from the APK. Sources:
-  <https://github.com/termux/proot>, <https://talloc.samba.org/>. The exact
+- `proot` (GPL-2.0-or-later), `libtalloc` (LGPL-3.0-or-later) and
+  `libandroid-shmem` (BSD-3-Clause) are Termux's unmodified Android builds,
+  only renamed (and their sonames patched) so Android can run them from the
+  APK. Sources: <https://github.com/termux/proot>, <https://talloc.samba.org/>,
+  <https://github.com/termux/libandroid-shmem>. The exact
   package versions are attached to each build as `proot-<abi>.txt`.
 - The Linux environment is Ubuntu 24.04 (each package under its own licence,
   see `/usr/share/doc` and `apt` inside the app) plus opencode (MIT) and
