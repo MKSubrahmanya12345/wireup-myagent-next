@@ -9,6 +9,7 @@ import json
 import math
 import operator
 import os
+import sys
 import re
 import secrets
 import shutil
@@ -2807,6 +2808,8 @@ def create_router(hardware_service):
         current_user=Depends(get_current_user_optional),
     ):
         _require_host_terminal_enabled()
+        if sys.platform == 'win32':
+            raise HTTPException(501, 'The built-in terminal is not available on Windows yet. Open a terminal in the project folder and run: opencode --auto .')
         user_id = str(current_user.id) if current_user else None
         await _project_file_access(project_id, user_id)
         from backend.wireup.hardware.terminal_pty import create_session

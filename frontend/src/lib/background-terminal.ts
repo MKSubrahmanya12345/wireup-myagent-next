@@ -121,6 +121,36 @@ export function startBackgroundTerminal(projectId: string, prompt?: string): Pro
   return next
 }
 
+const plainSessions = new Map<string, Promise<string>>()
+
+/** A plain project shell (no OpenCode) for the Terminal tab, created on first use. */
+export function startPlainTerminal(projectId: string): Promise<string> {
+  const existing = plainSessions.get(projectId)
+  if (existing) return existing
+  const next = fetch(apiUrl(endpoint(projectId)), { method: 'POST', headers: apiHeaders({ 'Content-Type': 'application/json' }) })
+    .then(async response => {
+      const body = await response.text().catch(() => '')
+      if (!response.ok) throw new Error(body || `Terminal unavailable (${response.status})`)
+      const data = JSON.parse(body) as { session?: string }
+      if (!data.session) throw new Error('Terminal did not return a session id.')
+      return data.session
+    })
+  plainSessions.set(projectId, next)
+  next.catch(() => { if (plainSessions.get(projectId) === next) plainSessions.delete(projectId) })
+  return next
+}
+
+/** Close the project's OpenCode session and launch a fresh one. */
+export async function restartBackgroundTerminal(projectId: string): Promise<string> {
+  const old = sessions.get(projectId)
+  sessions.delete(projectId)
+  pending.delete(projectId)
+  if (old) {
+    await fetch(apiUrl(`${endpoint(projectId)}/${encodeURIComponent(old)}`), { method: 'DELETE', headers: apiHeaders() }).catch(() => {})
+  }
+  return startBackgroundTerminal(projectId)
+}
+
 export function getBackgroundTerminal(projectId: string): string | null {
   return sessions.get(projectId) ?? null
 }
@@ -134,4 +164,12 @@ export function closeAllBackgroundTerminals(): void {
     }).catch(() => {})
   }
   sessions.clear()
+  for (const [projectId, next] of plainSessions.entries()) {
+    void next.then(session => fetch(apiUrl(`${endpoint(projectId)}/${encodeURIComponent(session)}`), {
+      method: 'DELETE',
+      headers: apiHeaders(),
+      keepalive: true,
+    })).catch(() => {})
+  }
+  plainSessions.clear()
 }

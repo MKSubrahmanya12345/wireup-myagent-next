@@ -26,24 +26,39 @@ def host_terminal_disabled_reason() -> str | None:
     return None
 
 
+def _attach_controlling_tty() -> None:
+    """Runs in the child before exec: own session, PTY (fd 0) as its controlling tty."""
+    import fcntl
+    import termios
+    os.setsid()
+    try:
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    except OSError:
+        pass
+
+
 class PtySession:
     def __init__(self, cwd: str, project_id: str, owner_id: str | None):
         self.id = uuid.uuid4().hex
         self.cwd = cwd
         self.project_id = project_id
         self.owner_id = owner_id
-
-    def belongs_to(self, project_id: str, owner_id: str | None) -> bool:
-        """Check the project and authenticated owner bound at session creation."""
-        return self.project_id == project_id and self.owner_id == owner_id
         self.master, slave = pty.openpty()
+        env = dict(os.environ)
+        # Full-screen programs (the OpenCode TUI, vim, htop) need a real
+        # terminal type and colour support.
+        env.setdefault('TERM', 'xterm-256color')
+        env.setdefault('COLORTERM', 'truecolor')
         self.process = subprocess.Popen(
             ['/bin/bash', '-i'],
             stdin=slave,
             stdout=slave,
             stderr=slave,
             cwd=cwd,
-            start_new_session=True,
+            env=env,
+            # New session + the PTY as its controlling terminal, so job control,
+            # Ctrl+C and TUI programs behave like a normal terminal window.
+            preexec_fn=_attach_controlling_tty,
             close_fds=True,
         )
         os.close(slave)
@@ -52,6 +67,10 @@ class PtySession:
         self._alive = True
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
+
+    def belongs_to(self, project_id: str, owner_id: str | None) -> bool:
+        """Check the project and authenticated owner bound at session creation."""
+        return self.project_id == project_id and self.owner_id == owner_id
 
     def _read_loop(self) -> None:
         while self._alive:

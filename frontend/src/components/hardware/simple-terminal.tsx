@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -10,6 +10,9 @@ export interface SimpleTerminalProps {
   projectId: string
   sessionId: string | null
   active: boolean
+  /** Header content; defaults to the project id and OpenCode session label. */
+  head?: ReactNode
+  label?: string
 }
 
 // xterm paints its own canvas, so it follows the workspace appearance in JS.
@@ -41,7 +44,7 @@ function decodeBase64(payload: string): Uint8Array {
   return bytes
 }
 
-export function SimpleTerminal({ projectId, sessionId, active }: SimpleTerminalProps) {
+export function SimpleTerminal({ projectId, sessionId, active, head, label = 'Terminal' }: SimpleTerminalProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const sessionRef = useRef<string | null>(sessionId)
@@ -230,11 +233,10 @@ export function SimpleTerminal({ projectId, sessionId, active }: SimpleTerminalP
 
   return (
     <div className="hw-terminal-shell" data-active={active}>
-      <div className="hw-terminal-head" title="This terminal, chat session and files are bound to this project.">
-        <span>Project <code>{projectId || '…'}</code></span>
-        <code>{opencodeSessionId(projectId || '')}</code>
+      <div className="hw-terminal-head" title="This terminal and its files are bound to this project.">
+        {head ?? <><span>Project <code>{projectId || '…'}</code></span><code>{opencodeSessionId(projectId || '')}</code></>}
       </div>
-      <div ref={hostRef} className="hw-dock-body hw-simple-terminal" data-active={active} aria-label="Terminal" />
+      <div ref={hostRef} className="hw-dock-body hw-simple-terminal" data-active={active} aria-label={label} />
     </div>
   )
 }
