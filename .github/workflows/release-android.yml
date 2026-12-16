@@ -88,6 +88,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The desktop agent is private (wireup-admin/desktop-agent); the rootfs needs it.
+      - name: Check out the private desktop agent
+        uses: actions/checkout@v4
+        with:
+          repository: MKSubrahmanya12345/wireup-admin
+          ssh-key: ${{ secrets.AGENT_DEPLOY_KEY }}
+          path: .private-agent
+          sparse-checkout: desktop-agent
+          persist-credentials: false
+
+      - name: Place the agent
+        run: |
+          rm -rf langgraph-agent
+          cp -R .private-agent/desktop-agent langgraph-agent
+          rm -rf .private-agent langgraph-agent/PRIVATE.md langgraph-agent/.env
+          test -f langgraph-agent/lgraph_agent/__main__.py
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
