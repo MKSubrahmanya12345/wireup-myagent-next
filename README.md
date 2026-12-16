@@ -105,14 +105,13 @@ For a hosted backend, export `WIREUP_MCP_TOKEN` and add this header to the serve
 "headers": { "Authorization": "Bearer {env:WIREUP_MCP_TOKEN}" }
 ```
 
-## Hosted account gate (Render)
+## Hosted account gate and the desktop agent
 
-`render.yaml` deploys **one slim service that only verifies accounts**. It has
-no WireUp backend, no MCP tools, no arduino-cli, and no model credentials; it
-exposes `/login`, `/admin`, `/api/login`, and `/api/me` from
-`langgraph-agent/lgraph_agent/auth_gate.py` at
-`https://wireup-agent.onrender.com`. The administrator approves accounts in
-`/admin`. See `RENDER_DEPLOYMENT.md` and `langgraph-agent/README.md`.
+Accounts are verified by a small hosted service at
+`https://wireup-agent.onrender.com`. Its code, and the LangGraph agent that
+ships inside the desktop app, are kept in a private repository. Release
+builds fetch the agent automatically; for local development run
+`npm run fetch-agent` (needs access to the private repo).
 
 Everything else — backend, agent, tools, arduino-cli, projects, database —
 runs on the user's machine. The local agent forwards credentials to this gate

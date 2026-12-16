@@ -15,11 +15,14 @@ permissions:
   contents: write
 
 env:
+  # Release assets are always served from this repo name (update manifests embed it).
+  WIREUP_REPO: MKSubrahmanya12345/wireup-myagent
   WIREUP_ARDUINO_VERSION: '1.6.0'
   WIREUP_OPENCODE_VERSION: '2.2.3'
   WIREUP_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag || '' }}
   # Installed launchers use the local agent on 127.0.0.1:4097.
   VITE_AGENT_BASE_URL: ''
+
 
 jobs:
   build:
@@ -42,11 +45,27 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
+      # The desktop agent is private (wireup-admin/desktop-agent). Fetch it with
+      # the read-only deploy key and place it where the build expects it.
+      - name: Check out the private desktop agent
+        uses: actions/checkout@v4
+        with:
+          repository: MKSubrahmanya12345/wireup-admin
+          ssh-key: ${{ secrets.AGENT_DEPLOY_KEY }}
+          path: .private-agent
+          sparse-checkout: desktop-agent
+          persist-credentials: false
+
       # Model keys are never shipped in installers: the desktop agent calls the
       # model through the WireUp server (PROVIDER=wireup), which holds the keys.
-      - name: Make sure no agent .env is bundled
+      - name: Place the agent and make sure no .env is bundled
         shell: bash
-        run: rm -f langgraph-agent/.env
+        run: |
+          rm -rf langgraph-agent
+          cp -R .private-agent/desktop-agent langgraph-agent
+          rm -rf .private-agent langgraph-agent/PRIVATE.md
+          rm -f langgraph-agent/.env
+          test -f langgraph-agent/lgraph_agent/__main__.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

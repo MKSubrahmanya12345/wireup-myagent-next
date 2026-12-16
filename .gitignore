@@ -73,3 +73,9 @@ Thumbs.db
 !.agents/skills/apple-design/SKILL.md
 .claude/
 agent/
+
+# Private: the desktop agent lives in MKSubrahmanya12345/wireup-admin (desktop-agent/).
+# Populate with scripts/fetch-agent.sh. Never commit it here.
+/langgraph-agent/
+/.private-agent/
+/.git-rewrite/
